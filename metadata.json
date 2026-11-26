@@ -1,0 +1,6 @@
+{
+  "name": "BreatheCity",
+  "description": "AI-powered urban air-quality intelligence. Don't just know the air. Know what to do about it.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

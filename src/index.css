@@ -1,0 +1,128 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-[#F4F7F8] text-slate-900 antialiased dark:bg-[#060A11] dark:text-slate-100;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Atmospheric motion primitives (compositor-only: transform & opacity) */
+@keyframes airflow-drift {
+  0% {
+    transform: translate3d(-10%, 0, 0) scaleX(0.97);
+    opacity: 0.16;
+  }
+  50% {
+    transform: translate3d(6%, -4px, 0) scaleX(1.03);
+    opacity: 0.42;
+  }
+  100% {
+    transform: translate3d(20%, 0, 0) scaleX(0.97);
+    opacity: 0.16;
+  }
+}
+
+@keyframes particle-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.22;
+  }
+  50% {
+    transform: translate3d(12px, -14px, 0);
+    opacity: 0.58;
+  }
+}
+
+@keyframes atmosphere-breathe {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(12px, -6px, 0) scale(1.04);
+    opacity: 0.78;
+  }
+}
+
+@keyframes skeleton-shimmer {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.animate-airflow {
+  animation: airflow-drift 5.2s cubic-bezier(0.37, 0, 0.63, 1) infinite alternate;
+}
+
+.animate-particle {
+  animation: particle-float 4.8s ease-in-out infinite;
+}
+
+.animate-atmosphere-breathe {
+  animation: atmosphere-breathe 9s ease-in-out infinite;
+}
+
+.animate-shimmer {
+  animation: skeleton-shimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes view-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-view-enter {
+  animation: view-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-airflow,
+  .animate-particle,
+  .animate-atmosphere-breathe,
+  .animate-shimmer,
+  .animate-view-enter {
+    animation: none !important;
+  }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+  }
+}

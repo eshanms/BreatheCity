@@ -1,0 +1,426 @@
+import type {
+  AqiIndexValue,
+  AqiStandard,
+  FreshnessStatus,
+  HourlyAirQualityPoint,
+  LocationInfo,
+  NormalizedAirQualityData,
+  PollutantId,
+  PollutantReading,
+  TrendSummary,
+  WeatherConditions,
+} from '../../types/airQuality';
+import {
+  calculateIndianNAQI,
+  computeCpcbSubIndex,
+  describePollutantLevel,
+  getEuEaqiCategory,
+  getIndianNaqiCategory,
+  getUsAqiCategory,
+} from './aqiCalculator';
+
+export class AirQualityDataError extends Error {
+  readonly code: 'MALFORMED_RESPONSE' | 'NETWORK_ERROR' | 'RATE_LIMITED' | 'UPSTREAM_ERROR';
+  constructor(
+    message: string,
+    code: 'MALFORMED_RESPONSE' | 'NETWORK_ERROR' | 'RATE_LIMITED' | 'UPSTREAM_ERROR'
+  ) {
+    super(message);
+    this.name = 'AirQualityDataError';
+    this.code = code;
+  }
+}
+
+export interface OpenMeteoAirQualityRaw {
+  latitude?: number;
+  longitude?: number;
+  timezone?: string;
+  utc_offset_seconds?: number;
+  current?: {
+    time?: string;
+    pm10?: number | null;
+    pm2_5?: number | null;
+    carbon_monoxide?: number | null;
+    nitrogen_dioxide?: number | null;
+    sulphur_dioxide?: number | null;
+    ozone?: number | null;
+    us_aqi?: number | null;
+    european_aqi?: number | null;
+  };
+  hourly?: {
+    time?: string[];
+    pm10?: Array<number | null>;
+    pm2_5?: Array<number | null>;
+    carbon_monoxide?: Array<number | null>;
+    nitrogen_dioxide?: Array<number | null>;
+    sulphur_dioxide?: Array<number | null>;
+    ozone?: Array<number | null>;
+    us_aqi?: Array<number | null>;
+    european_aqi?: Array<number | null>;
+  };
+}
+
+export interface OpenMeteoWeatherRaw {
+  current?: {
+    time?: string;
+    temperature_2m?: number | null;
+    relative_humidity_2m?: number | null;
+    wind_speed_10m?: number | null;
+    wind_direction_10m?: number | null;
+  };
+  hourly?: {
+    time?: string[];
+    temperature_2m?: Array<number | null>;
+    relative_humidity_2m?: Array<number | null>;
+    wind_speed_10m?: Array<number | null>;
+  };
+}
+
+function finiteOrNull(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return val;
+  }
+  return null;
+}
+
+export function degreesToCompass(deg: number | null): string | null {
+  if (deg === null || !Number.isFinite(deg)) return null;
+  const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+  const normalized = ((deg % 360) + 360) % 360;
+  return dirs[Math.round(normalized / 22.5) % 16];
+}
+
+export function evaluateFreshness(
+  timestampIso: string | null,
+  referenceNowMs: number = Date.now()
+): { ageMinutes: number | null; freshness: FreshnessStatus } {
+  if (!timestampIso) {
+    return { ageMinutes: null, freshness: 'unknown' };
+  }
+  const parsedMs = Date.parse(timestampIso);
+  if (!Number.isFinite(parsedMs)) {
+    return { ageMinutes: null, freshness: 'unknown' };
+  }
+  const ageMinutes = Math.max(0, Math.round((referenceNowMs - parsedMs) / 60000));
+  if (ageMinutes <= 90) {
+    return { ageMinutes, freshness: 'fresh' };
+  }
+  if (ageMinutes <= 240) {
+    return { ageMinutes, freshness: 'aging' };
+  }
+  return { ageMinutes, freshness: 'stale' };
+}
+
+/**
+ * Parses Open-Meteo local timestamp (e.g. "2026-11-25T14:00") using the API's utc_offset_seconds
+ * so freshness calculation is accurate across timezones.
+ */
+function toUtcIsoFromLocal(localIso: string | undefined, utcOffsetSeconds: number | undefined): string | null {
+  if (!localIso || typeof localIso !== 'string') return null;
+  // Already has Z or offset
+  if (/[zZ]|[+-]\d{2}:\d{2}$/.test(localIso)) {
+    const ms = Date.parse(localIso);
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(localIso);
+  if (!match) return null;
+  const [, y, m, d, hh, mm] = match;
+  const utcMs =
+    Date.UTC(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm)) -
+    (typeof utcOffsetSeconds === 'number' ? utcOffsetSeconds * 1000 : 0);
+  return new Date(utcMs).toISOString();
+}
+
+function formatHourLabel(localIso: string): string {
+  const match = /T(\d{2}):(\d{2})/.exec(localIso);
+  if (!match) return localIso;
+  const h = Number(match[1]);
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12} ${suffix}`;
+}
+
+function formatDateLabel(localIso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(localIso);
+  if (!match) return '';
+  const dt = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+function averageValid(values: Array<number | null>): number | null {
+  const valid = values.filter((v): v is number => v !== null && Number.isFinite(v));
+  if (valid.length === 0) return null;
+  const sum = valid.reduce((acc, v) => acc + v, 0);
+  return Math.round((sum / valid.length) * 10) / 10;
+}
+
+const POLLUTANT_META: Record<PollutantId, { label: string; formula: string; unit: 'µg/m³' | 'mg/m³'; period: string }> = {
+  pm2_5: { label: 'Fine Particulate Matter', formula: 'PM2.5', unit: 'µg/m³', period: 'Hourly modeled' },
+  pm10: { label: 'Coarse Particulate Matter', formula: 'PM10', unit: 'µg/m³', period: 'Hourly modeled' },
+  no2: { label: 'Nitrogen Dioxide', formula: 'NO2', unit: 'µg/m³', period: 'Hourly modeled' },
+  o3: { label: 'Ground-Level Ozone', formula: 'O3', unit: 'µg/m³', period: 'Hourly modeled' },
+  co: { label: 'Carbon Monoxide', formula: 'CO', unit: 'mg/m³', period: 'Hourly modeled' },
+  so2: { label: 'Sulphur Dioxide', formula: 'SO2', unit: 'µg/m³', period: 'Hourly modeled' },
+  nh3: { label: 'Ammonia', formula: 'NH3', unit: 'µg/m³', period: 'Station-only' },
+};
+
+export function normalizeOpenMeteoData(
+  aqRaw: unknown,
+  weatherRaw: unknown | null,
+  location: LocationInfo,
+  nowMs: number = Date.now()
+): NormalizedAirQualityData {
+  if (!aqRaw || typeof aqRaw !== 'object') {
+    throw new AirQualityDataError('Invalid air quality API payload received.', 'MALFORMED_RESPONSE');
+  }
+
+  const aq = aqRaw as OpenMeteoAirQualityRaw;
+  if (!aq.current && !aq.hourly) {
+    throw new AirQualityDataError('Air quality response is missing both current and hourly data.', 'MALFORMED_RESPONSE');
+  }
+
+  const currentTimeLocal = aq.current?.time ?? null;
+  const timestampIso = toUtcIsoFromLocal(currentTimeLocal ?? undefined, aq.utc_offset_seconds);
+  const { ageMinutes, freshness } = evaluateFreshness(timestampIso, nowMs);
+
+  // Open-Meteo carbon_monoxide is in µg/m³; CPCB/display standard uses mg/m³ (1 mg/m³ = 1000 µg/m³)
+  const coUg = finiteOrNull(aq.current?.carbon_monoxide);
+  const coMg = coUg !== null ? Math.round((coUg / 1000) * 100) / 100 : null;
+
+  const currentValues: Record<PollutantId, number | null> = {
+    pm2_5: finiteOrNull(aq.current?.pm2_5),
+    pm10: finiteOrNull(aq.current?.pm10),
+    no2: finiteOrNull(aq.current?.nitrogen_dioxide),
+    o3: finiteOrNull(aq.current?.ozone),
+    co: coMg,
+    so2: finiteOrNull(aq.current?.sulphur_dioxide),
+    nh3: null, // Not provided by Open-Meteo global air quality model
+  };
+
+  // Weather normalization
+  const wx = (weatherRaw && typeof weatherRaw === 'object' ? weatherRaw : null) as OpenMeteoWeatherRaw | null;
+  const windDeg = finiteOrNull(wx?.current?.wind_direction_10m);
+  const weather: WeatherConditions = {
+    temperatureC: finiteOrNull(wx?.current?.temperature_2m),
+    humidityPercent: finiteOrNull(wx?.current?.relative_humidity_2m),
+    windSpeedKmh: finiteOrNull(wx?.current?.wind_speed_10m),
+    windDirectionDeg: windDeg,
+    windCompass: degreesToCompass(windDeg),
+    timestamp: wx?.current?.time ?? null,
+  };
+
+  // Build weather lookup by local time string
+  const wxHourlyMap = new Map<string, { temp: number | null; hum: number | null; wind: number | null }>();
+  if (wx?.hourly?.time && Array.isArray(wx.hourly.time)) {
+    for (let i = 0; i < wx.hourly.time.length; i++) {
+      wxHourlyMap.set(wx.hourly.time[i], {
+        temp: finiteOrNull(wx.hourly.temperature_2m?.[i]),
+        hum: finiteOrNull(wx.hourly.relative_humidity_2m?.[i]),
+        wind: finiteOrNull(wx.hourly.wind_speed_10m?.[i]),
+      });
+    }
+  }
+
+  // Hourly series normalization
+  const hourly: HourlyAirQualityPoint[] = [];
+  const times = Array.isArray(aq.hourly?.time) ? aq.hourly!.time! : [];
+  for (let i = 0; i < times.length; i++) {
+    const t = times[i];
+    if (typeof t !== 'string') continue;
+    const utcIso = toUtcIsoFromLocal(t, aq.utc_offset_seconds);
+    const pointMs = utcIso ? Date.parse(utcIso) : NaN;
+    const isFuture = Number.isFinite(pointMs) ? pointMs >= nowMs - 30 * 60 * 1000 : false;
+    const wxPoint = wxHourlyMap.get(t);
+    const hCoUg = finiteOrNull(aq.hourly?.carbon_monoxide?.[i]);
+
+    hourly.push({
+      time: t,
+      hourLabel: formatHourLabel(t),
+      dateLabel: formatDateLabel(t),
+      isFuture,
+      usAqi: finiteOrNull(aq.hourly?.us_aqi?.[i]),
+      europeanAqi: finiteOrNull(aq.hourly?.european_aqi?.[i]),
+      pm2_5: finiteOrNull(aq.hourly?.pm2_5?.[i]),
+      pm10: finiteOrNull(aq.hourly?.pm10?.[i]),
+      no2: finiteOrNull(aq.hourly?.nitrogen_dioxide?.[i]),
+      o3: finiteOrNull(aq.hourly?.ozone?.[i]),
+      co: hCoUg !== null ? Math.round((hCoUg / 1000) * 100) / 100 : null,
+      so2: finiteOrNull(aq.hourly?.sulphur_dioxide?.[i]),
+      temperatureC: wxPoint?.temp ?? null,
+      humidityPercent: wxPoint?.hum ?? null,
+      windSpeedKmh: wxPoint?.wind ?? null,
+    });
+  }
+
+  // Compute trailing 24-hour & 8-hour modeled averages if past_days=1 history is included
+  const pastPoints = hourly.filter((p) => !p.isFuture);
+  const trailing24 = pastPoints.slice(-24);
+  const trailing8 = pastPoints.slice(-8);
+
+  const pm25Rolling24hAvg = trailing24.length >= 18 ? averageValid(trailing24.map((p) => p.pm2_5)) : null;
+  const pm10Rolling24hAvg = trailing24.length >= 18 ? averageValid(trailing24.map((p) => p.pm10)) : null;
+
+  const hasEnoughRollingHistory = trailing24.length >= 18 && trailing8.length >= 6;
+  const naqiCalc = calculateIndianNAQI({
+    hasValidAveragingPeriods: hasEnoughRollingHistory,
+    isMeasuredStationData: false,
+    averages: {
+      pm2_5: pm25Rolling24hAvg,
+      pm10: pm10Rolling24hAvg,
+      no2: hasEnoughRollingHistory ? averageValid(trailing24.map((p) => p.no2)) : null,
+      so2: hasEnoughRollingHistory ? averageValid(trailing24.map((p) => p.so2)) : null,
+      co: hasEnoughRollingHistory ? averageValid(trailing8.map((p) => p.co)) : null,
+      o3: hasEnoughRollingHistory ? averageValid(trailing8.map((p) => p.o3)) : null,
+    },
+  });
+
+  const usAqiVal = finiteOrNull(aq.current?.us_aqi);
+  const euAqiVal = finiteOrNull(aq.current?.european_aqi);
+
+  const inNaqiIndex: AqiIndexValue = {
+    standard: 'IN_NAQI',
+    standardName: 'Indian NAQI (24h Modeled Estimate)',
+    value: naqiCalc.aqi,
+    category: getIndianNaqiCategory(naqiCalc.aqi),
+    dataType: 'modeled',
+    isOfficialStationCalculation: false,
+    note: naqiCalc.aqi !== null
+      ? 'Estimated from trailing 24h/8h modeled concentrations using CPCB breakpoints. Not a live CPCB ground monitoring station reading.'
+      : naqiCalc.reason,
+  };
+
+  const usAqiIndex: AqiIndexValue = {
+    standard: 'US_AQI',
+    standardName: 'US EPA AQI',
+    value: usAqiVal,
+    category: getUsAqiCategory(usAqiVal),
+    dataType: 'modeled',
+    isOfficialStationCalculation: false,
+    note: 'Modeled US EPA AQI provided directly by Open-Meteo CAMS atmospheric model.',
+  };
+
+  const euAqiIndex: AqiIndexValue = {
+    standard: 'EU_EAQI',
+    standardName: 'European AQI',
+    value: euAqiVal,
+    category: getEuEaqiCategory(euAqiVal),
+    dataType: 'modeled',
+    isOfficialStationCalculation: false,
+    note: 'Modeled European Air Quality Index provided by Open-Meteo CAMS.',
+  };
+
+  // For Indian locations with valid 24h/8h modeled rolling history, show the clearly labeled
+  // Indian NAQI (24h Modeled Estimate) as primary if valid, otherwise fall back to US EPA AQI.
+  const primaryAqi: AqiIndexValue =
+    location.isIndia && inNaqiIndex.value !== null ? inNaqiIndex : usAqiIndex;
+
+  // Build pollutant readings
+  const pollutants = {} as Record<PollutantId, PollutantReading>;
+  let dominantId: PollutantId | null = null;
+  let maxSub = -1;
+
+  for (const id of Object.keys(POLLUTANT_META) as PollutantId[]) {
+    const meta = POLLUTANT_META[id];
+    const val = currentValues[id];
+    const sub = computeCpcbSubIndex(id, val);
+    if (sub !== null && sub > maxSub) {
+      maxSub = sub;
+      dominantId = id;
+    }
+    pollutants[id] = {
+      id,
+      label: meta.label,
+      formula: meta.formula,
+      value: val,
+      unit: meta.unit,
+      averagingPeriod: meta.period,
+      subIndexNAQI: sub,
+      statusNote: describePollutantLevel(id, val),
+    };
+  }
+
+  // Compute upcoming 24h trend using hourly US AQI (consistently available across all hours)
+  const upcoming24 = hourly.filter((h) => h.isFuture).slice(0, 24);
+  const trend = computeTrendSummary(upcoming24, usAqiVal);
+
+  return {
+    location: {
+      ...location,
+      timezone: aq.timezone || location.timezone,
+    },
+    provenance: {
+      providerName: 'Open-Meteo / Copernicus CAMS',
+      dataType: 'modeled',
+      stationName: null,
+      timestampIso,
+      fetchedAtIso: new Date(nowMs).toISOString(),
+      ageMinutes,
+      freshness,
+      explanation:
+        'Regional atmospheric model grid (~10–40 km resolution). Represents modeled ambient conditions rather than a street-level CPCB monitoring station.',
+    },
+    primaryAqi,
+    availableIndices: {
+      IN_NAQI: inNaqiIndex,
+      US_AQI: usAqiIndex,
+      EU_EAQI: euAqiIndex,
+    },
+    dominantPollutant: dominantId,
+    dominantPollutantLabel: dominantId ? POLLUTANT_META[dominantId].formula : null,
+    pollutants,
+    weather,
+    hourly,
+    trend,
+    pm25Rolling24hAvg,
+    pm10Rolling24hAvg,
+  };
+}
+
+function computeTrendSummary(upcoming24: HourlyAirQualityPoint[], currentUsAqi: number | null): TrendSummary {
+  const validUpcoming = upcoming24.filter((p) => p.usAqi !== null);
+  if (validUpcoming.length < 4 || currentUsAqi === null) {
+    return {
+      direction: 'insufficient',
+      deltaNext6h: null,
+      peakUpcomingAqi: null,
+      peakUpcomingTime: null,
+      bestUpcomingAqi: null,
+      bestUpcomingTime: null,
+      summaryText: 'Hourly forecast trend is currently unavailable for this location.',
+    };
+  }
+
+  const next6 = validUpcoming.slice(0, 6);
+  const target6h = next6[next6.length - 1];
+  const deltaNext6h = target6h.usAqi !== null ? Math.round(target6h.usAqi - currentUsAqi) : null;
+
+  let peak = validUpcoming[0];
+  let best = validUpcoming[0];
+  for (const pt of validUpcoming) {
+    if ((pt.usAqi ?? -1) > (peak.usAqi ?? -1)) peak = pt;
+    if ((pt.usAqi ?? Infinity) < (best.usAqi ?? Infinity)) best = pt;
+  }
+
+  let direction: TrendSummary['direction'] = 'steady';
+  if (deltaNext6h !== null) {
+    if (deltaNext6h <= -10) direction = 'improving';
+    else if (deltaNext6h >= 10) direction = 'worsening';
+  }
+
+  let summaryText = `Air quality is projected to stay relatively steady over the next 6 hours (US AQI near ${target6h.usAqi}).`;
+  if (direction === 'improving') {
+    summaryText = `Conditions are projected to improve over the next 6 hours (US AQI dropping by ${Math.abs(deltaNext6h!)} points), with cleaner air around ${best.hourLabel}.`;
+  } else if (direction === 'worsening') {
+    summaryText = `Pollution is projected to build over the next 6 hours (US AQI rising by ${deltaNext6h} points), peaking near ${peak.hourLabel}.`;
+  }
+
+  return {
+    direction,
+    deltaNext6h,
+    peakUpcomingAqi: peak.usAqi !== null ? Math.round(peak.usAqi) : null,
+    peakUpcomingTime: `${peak.hourLabel} (${peak.dateLabel})`,
+    bestUpcomingAqi: best.usAqi !== null ? Math.round(best.usAqi) : null,
+    bestUpcomingTime: `${best.hourLabel} (${best.dateLabel})`,
+    summaryText,
+  };
+}
