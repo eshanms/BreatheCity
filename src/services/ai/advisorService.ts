@@ -3,6 +3,10 @@ import type {
   AdvisorStructuredResponse,
   EnvironmentalContext,
 } from '../../types/advisor';
+import {
+  assessConversationSymptomSafety,
+  buildEmergencyGuardrailResponse,
+} from './safetyGuardrail';
 
 export class AdvisorApiError extends Error {
   readonly status: number;
@@ -23,10 +27,30 @@ function normalizeStringArray(val: unknown): string[] {
 export async function askAirQualityAdvisor(
   question: string,
   context: EnvironmentalContext,
-  history: AdvisorHistoryTurn[] = []
+  history: AdvisorHistoryTurn[] = [],
+  options?: { signal?: AbortSignal }
 ): Promise<AdvisorStructuredResponse> {
+  const externalSignal = options?.signal;
+  if (externalSignal?.aborted) {
+    throw new AdvisorApiError('Advisor request was cancelled.', 499, 'REQUEST_ABORTED');
+  }
+
+  // Deterministic urgent medical safety guardrail works offline and independent of Gemini
+  const safety = assessConversationSymptomSafety(question, history);
+  if (safety.severity === 'urgent_emergency') {
+    return buildEmergencyGuardrailResponse(context);
+  }
+
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 32000);
+  let timedOut = false;
+  // Coordinated above the 22s server retry/failover budget so legitimate failovers can complete cleanly
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 28000);
+
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
   try {
     const res = await fetch('/api/advisor', {
@@ -48,9 +72,11 @@ export async function askAirQualityAdvisor(
       );
     }
 
+    const isGuardrail = payload?.sourceType === 'deterministic-guardrail';
+
     if (
       !payload ||
-      payload.isAiGenerated !== true ||
+      (!isGuardrail && payload.isAiGenerated !== true) ||
       typeof payload.recommendation !== 'string' ||
       !payload.recommendation.trim()
     ) {
@@ -79,12 +105,16 @@ export async function askAirQualityAdvisor(
           : 'Grounded in live Open-Meteo environmental telemetry.',
       followUpQuestions: normalizeStringArray(payload.followUpQuestions),
       modelUsed: typeof payload.modelUsed === 'string' ? payload.modelUsed : undefined,
-      isAiGenerated: true,
-      sourceType: 'gemini-ai',
+      isAiGenerated: isGuardrail ? false : true,
+      sourceType: isGuardrail ? 'deterministic-guardrail' : 'gemini-ai',
+      safetyLevel: payload.safetyLevel ?? safety.severity,
     };
   } catch (err) {
     if (err instanceof AdvisorApiError) throw err;
     if (err instanceof Error && err.name === 'AbortError') {
+      if (externalSignal?.aborted && !timedOut) {
+        throw new AdvisorApiError('Advisor request was cancelled.', 499, 'REQUEST_ABORTED');
+      }
       throw new AdvisorApiError(
         'The AI Advisor request timed out before Gemini responded.',
         504,
@@ -98,5 +128,6 @@ export async function askAirQualityAdvisor(
     );
   } finally {
     clearTimeout(timeout);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }

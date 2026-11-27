@@ -3,9 +3,16 @@
 
 @layer base {
   :root {
-    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-display: 'Manrope', system-ui, -apple-system, sans-serif;
     --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --bc-ice: #EAF3FF;
+    --bc-soft-blue: #DCEBFF;
+    --bc-atmo-blue: #C9DFFF;
+    --bc-navy: #11163F;
+    --bc-slate: #68748A;
+    --bc-white: #FFFFFF;
   }
 
   html {
@@ -15,8 +22,16 @@
   }
 
   body {
-    @apply bg-[#F4F7F8] text-slate-900 antialiased dark:bg-[#060A11] dark:text-slate-100;
+    background-color: #EAF3FF;
+    background-image: linear-gradient(155deg, #EAF3FF 0%, #DCEBFF 48%, #C9DFFF 100%);
+    background-attachment: fixed;
+    @apply text-[#11163F] antialiased dark:bg-[#0B122A] dark:text-[#EAF3FF];
     overflow-x: hidden;
+  }
+
+  .dark body {
+    background-color: #0B122A;
+    background-image: linear-gradient(155deg, #0B122A 0%, #11163F 55%, #0D1633 100%);
   }
 
   h1, h2, h3, h4, .font-display {
@@ -107,8 +122,230 @@
   }
 }
 
+@keyframes text-rise-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes value-pop {
+  0% {
+    opacity: 0.65;
+    transform: translate3d(0, 4px, 0) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes badge-fade-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 3px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
 .animate-view-enter {
   animation: view-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.bc-title-enter {
+  animation: text-rise-in 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.bc-heading-enter {
+  animation: text-rise-in 280ms cubic-bezier(0.16, 1, 0.3, 1) 45ms both;
+}
+
+.bc-badge-enter {
+  animation: badge-fade-in 240ms cubic-bezier(0.16, 1, 0.3, 1) 60ms both;
+}
+
+.bc-value-pop {
+  animation: value-pop 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Pollutant cards: subtle zoom (1.03), crisp shadow, border strengthen, zero layout shift */
+.bc-pollutant-card {
+  cursor: pointer;
+  position: relative;
+  z-index: 0;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    background-color 220ms ease;
+}
+
+.bc-pollutant-icon {
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease,
+    background-color 200ms ease;
+}
+
+@media (hover: hover) {
+  .bc-pollutant-card:hover {
+    z-index: 10;
+    transform: translateZ(0) scale(1.03);
+    border-color: #93C5FD;
+    background-color: #FAFCFF;
+    box-shadow: 0 14px 32px rgba(17, 22, 63, 0.095);
+  }
+
+  .dark .bc-pollutant-card:hover {
+    border-color: #60A5FA;
+    background-color: #161E54;
+    box-shadow: 0 16px 36px rgba(4, 8, 24, 0.52);
+  }
+
+  .bc-pollutant-card:hover .bc-pollutant-icon {
+    transform: translateY(-1px) scale(1.12);
+    border-color: #93C5FD;
+  }
+
+  .dark .bc-pollutant-card:hover .bc-pollutant-icon {
+    border-color: #60A5FA;
+  }
+}
+
+.bc-pollutant-card:active {
+  transform: scale(0.99);
+}
+
+/* Interactive cards across views: gentle elevation without large-card zoom */
+.bc-card-interactive {
+  cursor: pointer;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    background-color 220ms ease;
+}
+
+.bc-card-hover {
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease;
+}
+
+@media (hover: hover) {
+  .bc-card-interactive:hover {
+    transform: translate3d(0, -2px, 0);
+    border-color: #93C5FD;
+    box-shadow: 0 14px 32px rgba(17, 22, 63, 0.08);
+  }
+
+  .dark .bc-card-interactive:hover {
+    border-color: #4660B8;
+    box-shadow: 0 14px 32px rgba(4, 8, 24, 0.45);
+  }
+
+  .bc-card-hover:hover {
+    transform: translate3d(0, -1px, 0);
+    border-color: #B4D4FF;
+    box-shadow: 0 12px 28px rgba(17, 22, 63, 0.065);
+  }
+
+  .dark .bc-card-hover:hover {
+    border-color: #364B96;
+    box-shadow: 0 12px 28px rgba(4, 8, 24, 0.4);
+  }
+}
+
+.bc-card-interactive:active {
+  transform: translate3d(0, 0, 0) scale(0.995);
+}
+
+/* Primary & Secondary button tactile polish */
+.bc-btn-primary {
+  cursor: pointer;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease,
+    filter 180ms ease,
+    background-color 180ms ease;
+}
+
+.bc-btn-secondary {
+  cursor: pointer;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease,
+    background-color 180ms ease,
+    box-shadow 180ms ease,
+    color 180ms ease;
+}
+
+@media (hover: hover) {
+  .bc-btn-primary:hover:not(:disabled) {
+    transform: translate3d(0, -1px, 0);
+    filter: brightness(1.06);
+    box-shadow: 0 10px 22px rgba(17, 22, 63, 0.16);
+  }
+
+  .bc-btn-secondary:hover:not(:disabled) {
+    transform: translate3d(0, -1px, 0);
+    box-shadow: 0 6px 16px rgba(17, 22, 63, 0.075);
+  }
+}
+
+.bc-btn-primary:active:not(:disabled),
+.bc-btn-secondary:active:not(:disabled) {
+  transform: translate3d(0, 0, 0) scale(0.98);
+}
+
+/* Segmented tabs, filter pills & search inputs */
+.bc-tab {
+  cursor: pointer;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease,
+    transform 150ms ease;
+}
+
+.bc-tab:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.bc-input {
+  transition:
+    border-color 200ms ease,
+    box-shadow 200ms ease,
+    background-color 200ms ease;
+}
+
+.bc-input:focus {
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12);
+}
+
+.dark .bc-input:focus {
+  box-shadow: 0 0 0 4px rgba(96, 165, 250, 0.16);
+}
+
+.bc-nav-link {
+  cursor: pointer;
+  transition:
+    color 180ms ease,
+    background-color 180ms ease,
+    transform 150ms ease;
+}
+
+.bc-nav-link:active {
+  transform: scale(0.98);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -119,8 +356,20 @@
   .animate-particle,
   .animate-atmosphere-breathe,
   .animate-shimmer,
-  .animate-view-enter {
+  .animate-view-enter,
+  .bc-title-enter,
+  .bc-heading-enter,
+  .bc-badge-enter,
+  .bc-value-pop {
     animation: none !important;
+  }
+  .bc-pollutant-card:hover,
+  .bc-pollutant-card:hover .bc-pollutant-icon,
+  .bc-card-interactive:hover,
+  .bc-card-hover:hover,
+  .bc-btn-primary:hover:not(:disabled),
+  .bc-btn-secondary:hover:not(:disabled) {
+    transform: none !important;
   }
   *, *::before, *::after {
     transition-duration: 0.01ms !important;

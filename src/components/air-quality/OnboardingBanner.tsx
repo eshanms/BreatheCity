@@ -34,12 +34,12 @@ export const OnboardingBanner: React.FC<OnboardingBannerProps> = ({
   };
 
   return (
-    <div className="flex flex-col gap-3 rounded-2xl border border-teal-200/80 bg-teal-50/60 p-4 text-sm text-slate-800 dark:border-teal-900/60 dark:bg-teal-950/25 dark:text-slate-200 sm:flex-row sm:items-center sm:justify-between">
+    <div className="bc-badge-enter bc-card-hover flex flex-col gap-3 rounded-2xl border border-[#C9DFFF] bg-white/90 p-4 text-sm text-[#11163F] shadow-[0_6px_22px_rgba(17,22,63,0.04)] dark:border-[#24326B] dark:bg-[#11163F]/90 dark:text-[#EAF3FF] sm:flex-row sm:items-center sm:justify-between">
       <div className="space-y-0.5 pr-2">
-        <p className="font-medium text-slate-900 dark:text-slate-100">
+        <p className="font-display font-semibold text-[#11163F] dark:text-white">
           Don&apos;t just know the air. Know what to do about it.
         </p>
-        <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+        <p className="text-xs leading-relaxed text-[#68748A] dark:text-[#C9DFFF]/80">
           BreatheCity combines live Copernicus CAMS regional air modeling with deterministic activity guidance. Detect your coordinates or pick any Indian or global city above.
         </p>
       </div>
@@ -50,7 +50,7 @@ export const OnboardingBanner: React.FC<OnboardingBannerProps> = ({
             type="button"
             onClick={onDetectGps}
             disabled={detectingGps}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-teal-800 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-teal-600 dark:bg-teal-600 dark:hover:bg-teal-500"
+            className="bc-btn-primary inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#11163F] px-4 py-1.5 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[#11163F] dark:bg-[#EAF3FF] dark:text-[#11163F]"
           >
             <LocateFixed className="h-3.5 w-3.5" />
             <span>{detectingGps ? 'Locating…' : 'Use My Location'}</span>
@@ -60,7 +60,7 @@ export const OnboardingBanner: React.FC<OnboardingBannerProps> = ({
           type="button"
           onClick={handleDismiss}
           aria-label="Dismiss introduction"
-          className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-teal-100/70 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-teal-600 dark:text-slate-400 dark:hover:bg-teal-900/40 dark:hover:text-slate-100"
+          className="bc-tab flex min-h-[38px] min-w-[38px] items-center justify-center rounded-full text-[#68748A] hover:bg-[#EAF3FF] hover:text-[#11163F] focus-visible:outline-2 focus-visible:outline-[#11163F] dark:text-[#C9DFFF]/75 dark:hover:bg-[#192359] dark:hover:text-white"
         >
           <X className="h-4 w-4" />
         </button>

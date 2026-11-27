@@ -23,11 +23,11 @@ const METRIC_OPTIONS: Array<{
   guideValue?: number;
   guideLabel?: string;
 }> = [
-  { key: 'usAqi', label: 'US AQI', unit: 'AQI', color: '#0D9488', guideValue: 100, guideLabel: 'Sensitive (100)' },
+  { key: 'usAqi', label: 'US AQI', unit: 'AQI', color: '#3B82F6', guideValue: 100, guideLabel: 'Sensitive (100)' },
   { key: 'pm2_5', label: 'PM2.5', unit: 'µg/m³', color: '#D97706', guideValue: 60, guideLabel: 'CPCB 60 µg/m³' },
   { key: 'pm10', label: 'PM10', unit: 'µg/m³', color: '#EA580C', guideValue: 100, guideLabel: 'CPCB 100 µg/m³' },
-  { key: 'no2', label: 'NO2', unit: 'µg/m³', color: '#0284C7', guideValue: 80, guideLabel: 'CPCB 80 µg/m³' },
-  { key: 'o3', label: 'O3', unit: 'µg/m³', color: '#4F46E5', guideValue: 100, guideLabel: 'CPCB 100 µg/m³' },
+  { key: 'no2', label: 'NO2', unit: 'µg/m³', color: '#2563EB', guideValue: 80, guideLabel: 'CPCB 80 µg/m³' },
+  { key: 'o3', label: 'O3', unit: 'µg/m³', color: '#6366F1', guideValue: 100, guideLabel: 'CPCB 100 µg/m³' },
 ];
 
 interface HourlyTrendChartProps {
@@ -39,11 +39,12 @@ interface HourlyTrendChartProps {
 
 export const HourlyTrendChart: React.FC<HourlyTrendChartProps> = ({
   hourly,
-  title = '24-Hour Air-Quality Trajectory',
-  subtitle = 'Upcoming hourly modeled forecast',
+  title = 'Air quality trend',
+  subtitle = 'Hourly modeled air-quality trajectory',
   hoursToShow = 24,
 }) => {
   const [metric, setMetric] = useState<MetricKey>('usAqi');
+  const [horizon, setHorizon] = useState<24 | 48>(hoursToShow >= 48 ? 48 : 24);
   const reducedMotion = useReducedMotion();
 
   const activeMetric = METRIC_OPTIONS.find((m) => m.key === metric) ?? METRIC_OPTIONS[0];
@@ -51,12 +52,12 @@ export const HourlyTrendChart: React.FC<HourlyTrendChartProps> = ({
   const chartData = useMemo(() => {
     const upcoming = hourly.filter((h) => h.isFuture);
     const source = upcoming.length >= 6 ? upcoming : hourly;
-    return source.slice(0, hoursToShow).map((pt) => ({
+    return source.slice(0, horizon).map((pt) => ({
       ...pt,
       axisLabel: pt.hourLabel,
       value: pt[metric],
     }));
-  }, [hourly, hoursToShow, metric]);
+  }, [hourly, horizon, metric]);
 
   const stats = useMemo(() => {
     const nums = chartData.map((d) => d.value).filter((v): v is number => v !== null);
@@ -72,51 +73,75 @@ export const HourlyTrendChart: React.FC<HourlyTrendChartProps> = ({
   return (
     <section
       aria-label={title}
-      className="rounded-3xl border border-slate-200/85 bg-white/85 p-5 backdrop-blur-sm dark:border-slate-800/85 dark:bg-slate-900/80 sm:p-6"
+      className="bc-card-hover flex h-full flex-col justify-between rounded-3xl border border-[#DCEBFF] bg-white p-6 shadow-[0_10px_30px_rgba(17,22,63,0.045)] dark:border-[#24326B] dark:bg-[#11163F]/95"
     >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+            <h2 className="font-display text-lg font-extrabold text-[#11163F] dark:text-white">
               {title}
             </h2>
             {stats && (
-              <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+              <span className="font-mono text-xs text-[#68748A] dark:text-[#C9DFFF]/75">
                 Range {stats.min}–{stats.max} {activeMetric.unit}
               </span>
             )}
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>
+          <p className="text-xs text-[#68748A] dark:text-[#C9DFFF]/75">{subtitle}</p>
         </div>
 
-        {/* Metric Switcher */}
-        <div
-          className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1 dark:border-slate-800 dark:bg-slate-950/60"
-          role="group"
-          aria-label="Chart metric"
-        >
-          {METRIC_OPTIONS.map((opt) => {
-            const active = metric === opt.key;
-            return (
+        <div className="flex flex-wrap items-center gap-2">
+          {/* 24h / 48h Horizon Toggle */}
+          <div
+            className="inline-flex rounded-full border border-[#DCEBFF] bg-[#EAF3FF]/70 p-0.5 dark:border-[#24326B] dark:bg-[#192359]"
+            role="group"
+            aria-label="Chart horizon"
+          >
+            {([24, 48] as const).map((h) => (
               <button
-                key={opt.key}
+                key={h}
                 type="button"
-                onClick={() => setMetric(opt.key)}
-                className={`min-h-[34px] rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600 ${
-                  active
-                    ? 'bg-slate-900 text-white shadow-xs dark:bg-teal-600 dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                onClick={() => setHorizon(h)}
+                className={`bc-tab relative min-h-[32px] rounded-full px-3 text-xs font-semibold before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] focus-visible:outline-2 focus-visible:outline-[#11163F] ${
+                  horizon === h
+                    ? 'bg-[#11163F] text-white dark:bg-[#EAF3FF] dark:text-[#11163F]'
+                    : 'text-[#68748A] hover:text-[#11163F] dark:text-[#C9DFFF]/75'
                 }`}
               >
-                {opt.label}
+                {h} h
               </button>
-            );
-          })}
+            ))}
+          </div>
+
+          {/* Metric Switcher */}
+          <div
+            className="inline-flex flex-wrap gap-0.5 rounded-full border border-[#DCEBFF] bg-[#EAF3FF]/70 p-0.5 dark:border-[#24326B] dark:bg-[#192359]"
+            role="group"
+            aria-label="Chart metric"
+          >
+            {METRIC_OPTIONS.map((opt) => {
+              const active = metric === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setMetric(opt.key)}
+                  className={`bc-tab relative min-h-[32px] rounded-full px-2.5 text-xs font-medium whitespace-nowrap shrink-0 before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] focus-visible:outline-2 focus-visible:outline-[#11163F] ${
+                    active
+                      ? 'bg-white font-semibold text-[#11163F] shadow-xs dark:bg-[#EAF3FF] dark:text-[#11163F]'
+                      : 'text-[#68748A] hover:text-[#11163F] dark:text-[#C9DFFF]/75 dark:hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
       {!hasValidData ? (
-        <div className="mt-6 flex h-56 items-center justify-center rounded-xl border border-dashed border-slate-200 text-sm text-slate-500 dark:border-slate-800 dark:text-slate-400">
+        <div className="mt-6 flex h-56 items-center justify-center rounded-2xl border border-dashed border-[#C9DFFF] text-sm text-[#68748A] dark:border-[#24326B] dark:text-[#C9DFFF]/70">
           Hourly forecast data is unavailable for this metric.
         </div>
       ) : (
@@ -125,27 +150,27 @@ export const HourlyTrendChart: React.FC<HourlyTrendChartProps> = ({
             <AreaChart data={chartData} margin={{ top: 14, right: 12, left: -18, bottom: 0 }}>
               <defs>
                 <linearGradient id={`grad-${metric}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor={activeMetric.color} stopOpacity={0.3} />
-                  <stop offset="95%" stopColor={activeMetric.color} stopOpacity={0.02} />
+                  <stop offset="5%" stopColor={activeMetric.color} stopOpacity={0.28} />
+                  <stop offset="95%" stopColor={activeMetric.color} stopOpacity={0.01} />
                 </linearGradient>
               </defs>
               {metric === 'usAqi' && (
                 <>
-                  <ReferenceArea y1={0} y2={50} fill="#10B981" fillOpacity={0.05} />
-                  <ReferenceArea y1={50} y2={100} fill="#F59E0B" fillOpacity={0.04} />
+                  <ReferenceArea y1={0} y2={50} fill="#10B981" fillOpacity={0.04} />
+                  <ReferenceArea y1={50} y2={100} fill="#3B82F6" fillOpacity={0.03} />
                 </>
               )}
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.2)" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(104, 116, 138, 0.16)" vertical={false} />
               <XAxis
                 dataKey="axisLabel"
-                tick={{ fontSize: 11, fill: '#64748B' }}
+                tick={{ fontSize: 11, fill: '#68748A' }}
                 tickLine={false}
                 axisLine={false}
                 interval="preserveStartEnd"
                 minTickGap={28}
               />
               <YAxis
-                tick={{ fontSize: 11, fill: '#64748B' }}
+                tick={{ fontSize: 11, fill: '#68748A' }}
                 tickLine={false}
                 axisLine={false}
                 width={42}
@@ -159,7 +184,7 @@ export const HourlyTrendChart: React.FC<HourlyTrendChartProps> = ({
                   label={{
                     value: activeMetric.guideLabel,
                     position: 'insideTopRight',
-                    fill: '#D97706',
+                    fill: '#B45309',
                     fontSize: 10,
                   }}
                 />
@@ -169,18 +194,14 @@ export const HourlyTrendChart: React.FC<HourlyTrendChartProps> = ({
                   if (!active || !payload || payload.length === 0) return null;
                   const pt = payload[0].payload as HourlyAirQualityPoint & { value: number | null };
                   return (
-                    <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs shadow-md dark:border-slate-700 dark:bg-slate-900">
-                      <p className="font-medium text-slate-900 dark:text-slate-100">
-                        {pt.hourLabel} · {pt.dateLabel}
-                      </p>
-                      <p className="mt-1 font-mono text-sm font-semibold text-teal-700 dark:text-teal-300">
+                    <div className="rounded-2xl bg-[#11163F] px-3.5 py-2.5 text-xs text-white shadow-[0_12px_28px_rgba(17,22,63,0.28)]">
+                      <p className="font-mono text-sm font-bold text-white">
                         {pt.value !== null ? `${pt.value} ${activeMetric.unit}` : 'Unavailable'}
                       </p>
-                      {pt.windSpeedKmh !== null && (
-                        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                          Wind {pt.windSpeedKmh.toFixed(0)} km/h
-                        </p>
-                      )}
+                      <p className="mt-0.5 text-[11px] text-[#C9DFFF]">
+                        {pt.hourLabel} · {pt.dateLabel}
+                        {pt.windSpeedKmh !== null ? ` · Wind ${pt.windSpeedKmh.toFixed(0)} km/h` : ''}
+                      </p>
                     </div>
                   );
                 }}
@@ -189,7 +210,7 @@ export const HourlyTrendChart: React.FC<HourlyTrendChartProps> = ({
                 type="monotone"
                 dataKey="value"
                 stroke={activeMetric.color}
-                strokeWidth={2.4}
+                strokeWidth={2.5}
                 fillOpacity={1}
                 fill={`url(#grad-${metric})`}
                 isAnimationActive={!reducedMotion}

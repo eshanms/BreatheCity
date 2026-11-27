@@ -8,9 +8,12 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   classifyGeminiError,
   parseAdvisorJson,
-  sanitizeEnvironmentalContext,
-  type AdvisorPayload,
 } from './src/services/ai/advisorHelpers.ts';
+import {
+  processAdvisorRequest,
+  type GeminiAttemptResult,
+} from './src/services/ai/advisorRequestHandler.ts';
+import { InMemoryRateLimiter, resolveClientIp } from './src/services/ai/rateLimiter.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,7 +37,8 @@ Rules you MUST obey without exception:
 4. Keep advice practical, calm, concise, and actionable for everyday urban decisions (commuting, outdoor exercise, school, indoor ventilation).
 5. Do NOT make medical diagnoses or unsupported clinical claims.
 6. If any pollutant or forecast field is null, explicitly state that it is unavailable rather than treating it as zero.
-7. Align your guidance with the deterministic decision engine outcome provided in context.decision.outcome (GO, CAUTION, MODIFY, or POSTPONE).`;
+7. Align your guidance with the deterministic decision engine outcome provided in context.decision.outcome (GO, CAUTION, MODIFY, or POSTPONE).
+8. If the user reports acute physical symptoms (chest pain/pressure, severe shortness of breath, difficulty breathing, severe wheezing, asthma flare, fainting, or acute symptoms in a child), advise stopping exertion and seeking urgent medical evaluation immediately—never clear outdoor exercise, diagnose, or prescribe/change medication. For milder exposure irritation, advise stopping outdoor exposure, moving to cleaner indoor air if possible, and consulting a clinician if symptoms persist or worsen.`;
 
 const ADVISOR_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -82,30 +86,37 @@ const ADVISOR_RESPONSE_SCHEMA = {
   ],
 };
 
-const ADVISOR_REQUEST_TIMEOUT_MS = 10000;
-
-type GeminiAttemptResult =
-  | { ok: true; data: AdvisorPayload }
-  | {
-      ok: false;
-      retryable: boolean;
-      httpStatus: number;
-      code: string;
-      userMessage: string;
-      internalDetail: string;
-    };
-
-function sleepWithJitter(baseMs = 650): Promise<void> {
-  const jitterMs = Math.floor(Math.random() * 350);
-  return new Promise((resolve) => setTimeout(resolve, baseMs + jitterMs));
-}
+// In-memory sliding-window limiter (single-process only; resets on restart)
+const advisorRateLimiter = new InMemoryRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 12,
+  maxBuckets: 2000,
+});
 
 async function callGeminiOnce(
   ai: GoogleGenAI,
   modelName: string,
-  prompt: string
+  prompt: string,
+  timeoutMs: number,
+  clientSignal?: AbortSignal
 ): Promise<GeminiAttemptResult> {
+  if (clientSignal?.aborted) {
+    return {
+      ok: false,
+      retryable: false,
+      httpStatus: 499,
+      code: 'REQUEST_ABORTED',
+      userMessage: 'Advisor request was cancelled.',
+      internalDetail: 'Client disconnected before attempt started',
+    };
+  }
+
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  const attemptController = new AbortController();
+  const onClientAbort = () => attemptController.abort();
+  clientSignal?.addEventListener('abort', onClientAbort, { once: true });
+
   const thinkingLevel = modelName.includes('lite') ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
   try {
     const responsePromise = ai.models.generateContent({
@@ -116,17 +127,30 @@ async function callGeminiOnce(
         responseMimeType: 'application/json',
         responseSchema: ADVISOR_RESPONSE_SCHEMA,
         thinkingConfig: { thinkingLevel },
+        abortSignal: attemptController.signal,
       },
     });
 
     const timeoutPromise = new Promise<never>((_, reject) => {
-      timeoutId = setTimeout(
-        () => reject(new Error('Gemini request timeout exceeded')),
-        ADVISOR_REQUEST_TIMEOUT_MS
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        attemptController.abort();
+        reject(new Error('Gemini request timeout exceeded'));
+      }, timeoutMs);
+    });
+
+    const abortPromise = new Promise<never>((_, reject) => {
+      clientSignal?.addEventListener(
+        'abort',
+        () => reject(new Error('Client aborted advisor request')),
+        { once: true }
       );
     });
 
-    const response = await Promise.race([responsePromise, timeoutPromise]);
+    // Ensure late rejection on responsePromise never causes unhandledRejection if race exits early
+    responsePromise.catch(() => undefined);
+
+    const response = await Promise.race([responsePromise, timeoutPromise, abortPromise]);
     const parsed = parseAdvisorJson((response.text ?? '').trim());
     if (!parsed) {
       return {
@@ -140,7 +164,19 @@ async function callGeminiOnce(
     }
     return { ok: true, data: parsed };
   } catch (err) {
-    const classified = classifyGeminiError(err);
+    if (clientSignal?.aborted && !timedOut) {
+      return {
+        ok: false,
+        retryable: false,
+        httpStatus: 499,
+        code: 'REQUEST_ABORTED',
+        userMessage: 'Advisor request was cancelled.',
+        internalDetail: 'Client disconnected during generation',
+      };
+    }
+    const classified = classifyGeminiError(
+      timedOut ? new Error('Gemini request timeout exceeded') : err
+    );
     return {
       ok: false,
       retryable: classified.retryable,
@@ -151,6 +187,7 @@ async function callGeminiOnce(
     };
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
+    clientSignal?.removeEventListener('abort', onClientAbort);
   }
 }
 
@@ -167,166 +204,61 @@ async function startServer() {
   });
 
   app.post('/api/advisor', async (req: Request, res: Response) => {
+    const clientAbortController = new AbortController();
+    const onResponseClose = () => {
+      if (!res.writableEnded) {
+        clientAbortController.abort();
+      }
+    };
+    res.on('close', onResponseClose);
+
     try {
-      const apiKey = getConfiguredGeminiKey();
-      if (!apiKey) {
-        res.status(503).json({
-          error: 'Gemini AI Advisor is not configured with a server API key yet.',
-          code: 'AI_UNAVAILABLE',
-          isAiGenerated: false,
-        });
-        return;
-      }
+      const clientIp = resolveClientIp({
+        remoteAddress: req.socket?.remoteAddress ?? req.ip,
+        forwardedFor: req.headers['x-forwarded-for'],
+        trustProxy: process.env.TRUST_PROXY === 'true',
+      });
 
-      const body = req.body as { question?: unknown; context?: unknown; history?: unknown } | undefined;
-      const question = typeof body?.question === 'string' ? body.question.trim() : '';
-      const rawContext = body?.context;
-
-      if (!question || question.length > 600) {
-        res.status(400).json({
-          error: 'Please enter a concise question between 1 and 600 characters.',
-          code: 'INVALID_QUESTION',
-          isAiGenerated: false,
-        });
-        return;
-      }
-
-      if (!rawContext || typeof rawContext !== 'object' || Array.isArray(rawContext)) {
-        res.status(400).json({
-          error: 'Environmental context is required so recommendations stay grounded in live data.',
-          code: 'MISSING_CONTEXT',
-          isAiGenerated: false,
-        });
-        return;
-      }
-
-      const sanitizedContext = sanitizeEnvironmentalContext(rawContext as Record<string, unknown>);
-      const rawHistory = Array.isArray(body?.history) ? body.history : [];
-      const recentHistory = rawHistory
-        .filter(
-          (h): h is { role: 'user' | 'assistant'; content: string } =>
-            Boolean(h) &&
-            typeof h === 'object' &&
-            (h.role === 'user' || h.role === 'assistant') &&
-            typeof h.content === 'string' &&
-            h.content.trim().length > 0
-        )
-        .slice(-4)
-        .map((h) => `${h.role === 'user' ? 'User' : 'Advisor'}: ${h.content.trim().slice(0, 400)}`);
-
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
+      const result = await processAdvisorRequest(
+        {
+          body: req.body,
+          clientIp,
+          signal: clientAbortController.signal,
+          isAborted: () => clientAbortController.signal.aborted || res.writableEnded,
         },
-      });
-
-      const historySection =
-        recentHistory.length > 0 ? `\nRecent conversation:\n${recentHistory.join('\n')}\n` : '';
-      const prompt = `User question: ${question}${historySection}\nGrounded EnvironmentalContext:\n${JSON.stringify(sanitizedContext, null, 2)}`;
-
-      // Verified responsive text/JSON models ordered by low latency and availability
-      const candidateModels = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash'];
-      let lastErrorStatus = 502;
-      let lastErrorCode = 'AI_UPSTREAM_ERROR';
-      let lastErrorMessage = 'Unable to reach Gemini advisor service right now.';
-      let sawRetryableFailure = false;
-
-      const devLog = (entry: Record<string, unknown>) => {
-        if (isProduction) return;
-        console.info('[BreatheCity Advisor]', JSON.stringify(entry));
-      };
-
-      devLog({
-        event: 'request_received',
-        questionLength: question.length,
-        location: (sanitizedContext.location as { name?: unknown } | undefined)?.name ?? null,
-        historyCount: recentHistory.length,
-      });
-
-      for (const modelName of candidateModels) {
-        const modelStart = Date.now();
-        const attemptResult = await callGeminiOnce(ai, modelName, prompt);
-        const elapsedMs = Date.now() - modelStart;
-
-        if (attemptResult.ok) {
-          devLog({
-            event: 'model_success',
-            model: modelName,
-            elapsedMs,
-          });
-          res.json({
-            ...attemptResult.data,
-            modelUsed: modelName,
-            isAiGenerated: true,
-          });
-          return;
+        {
+          getApiKey: getConfiguredGeminiKey,
+          rateLimiter: advisorRateLimiter,
+          log: (entry) => {
+            if (isProduction) return;
+            console.info('[BreatheCity Advisor]', JSON.stringify(entry));
+          },
+          callModel: (apiKey, modelName, prompt, timeoutMs, signal) => {
+            const ai = new GoogleGenAI({
+              apiKey,
+              httpOptions: {
+                headers: {
+                  'User-Agent': 'aistudio-build',
+                },
+              },
+            });
+            return callGeminiOnce(ai, modelName, prompt, timeoutMs, signal);
+          },
         }
+      );
 
-        lastErrorStatus = attemptResult.httpStatus;
-        lastErrorCode = attemptResult.code;
-        lastErrorMessage = attemptResult.userMessage;
-        if (attemptResult.retryable) {
-          sawRetryableFailure = true;
-        }
-
-        devLog({
-          event: 'model_failed',
-          model: modelName,
-          elapsedMs,
-          httpStatus: attemptResult.httpStatus,
-          code: attemptResult.code,
-        });
-
-        // Do not fail over across models on client/auth errors
-        if (attemptResult.code === 'AI_AUTH_ERROR' || attemptResult.code === 'AI_BAD_REQUEST') {
-          break;
-        }
+      if (!result || clientAbortController.signal.aborted || res.writableEnded) {
+        return;
       }
 
-      // One calm jittered retry on the fastest model if all pools hit transient capacity spikes
-      if (sawRetryableFailure) {
-        await sleepWithJitter(700);
-        const retryStart = Date.now();
-        const retryResult = await callGeminiOnce(ai, 'gemini-3.5-flash-lite', prompt);
-        if (retryResult.ok) {
-          devLog({
-            event: 'model_retry_success',
-            model: 'gemini-3.5-flash-lite',
-            elapsedMs: Date.now() - retryStart,
-          });
-          res.json({
-            ...retryResult.data,
-            modelUsed: 'gemini-3.5-flash-lite',
-            isAiGenerated: true,
-          });
-          return;
+      if (result.headers) {
+        for (const [key, value] of Object.entries(result.headers)) {
+          res.setHeader(key, value);
         }
-        lastErrorStatus = retryResult.httpStatus;
-        lastErrorCode = retryResult.code;
-        lastErrorMessage = retryResult.userMessage;
       }
-
-      devLog({
-        event: 'all_models_failed',
-        httpStatus: lastErrorStatus,
-        code: lastErrorCode,
-      });
-
-      res.status(lastErrorStatus).json({
-        error: lastErrorMessage,
-        code: lastErrorCode,
-        isAiGenerated: false,
-      });
-    } catch (unexpectedErr) {
-      const classified = classifyGeminiError(unexpectedErr);
-      res.status(500).json({
-        error: 'Unexpected error while processing advisor request. Deterministic guidance remains available.',
-        code: classified.code,
-        isAiGenerated: false,
-      });
+      res.status(result.status).json(result.body);
+    } finally {
+      res.off('close', onResponseClose);
     }
   });
 

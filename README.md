@@ -6,6 +6,28 @@ BreatheCity is an India-first, globally capable urban air-quality intelligence w
 
 ---
 
+## Application Screenshots
+
+The following screenshots are captured from the running BreatheCity 2.0 application.
+
+### Landing Page
+![BreatheCity Landing Page](public/screenshots/01-landing.png)
+
+### Air Quality Dashboard
+![BreatheCity Dashboard](public/screenshots/02-dashboard.png)
+
+### Plan My Day
+![BreatheCity Plan My Day](public/screenshots/03-plan-my-day.png)
+
+### Forecast
+![BreatheCity Forecast](public/screenshots/04-forecast.png)
+
+### AI Air Quality Advisor
+![BreatheCity AI Advisor](public/screenshots/05-ai-advisor.png)
+
+### Explore & Interactive 3D Earth
+![BreatheCity Explore](public/screenshots/06-explore-earth.png)
+
 ## Problem Statement
 
 Urban residents—especially across high-pollution Indian cities—regularly check an AQI number before stepping outside for a commute, morning walk, run, school drop-off, or outdoor work. Yet most consumer AQI apps stop at showing a single color-coded index and generic health slogans.
@@ -34,32 +56,22 @@ BreatheCity combines **live Open-Meteo environmental telemetry**, **transparent 
   - Live **What Should I Do Now?** deterministic verdict card tailored to 7 activities (`Daily Commute`, `Walking`, `Running / Jogging`, `Cycling`, `Outdoor Sports`, `School or College`, `Outdoor Work`) and 3 sensitivity profiles (`General Adult`, `Sensitive`, `Children or Older Adults`).
   - Weather & dispersion strip (temperature, humidity, wind speed, compass direction) and 7-pollutant breakdown (`PM2.5`, `PM10`, `NO2`, `O3`, `CO`, `SO2`, `NH3`) with CPCB/WHO guideline comparisons.
   - Upcoming 24-hour interactive trajectory chart across `US AQI`, `PM2.5`, `PM10`, `NO2`, and `O3`.
-- **AI Air-Quality Advisor**:
+- **AI Air-Quality Advisor & Safety Guardrails**:
   - Grounded conversational Q&A backed by a server-side `/api/advisor` endpoint and structured JSON schema responses (`Recommendation`, `Why`, `What you can do`, `Better timing`, caution factors, grounding note, follow-up questions).
   - Inspectable grounding payload toggle and explicit **AI-Assisted Guidance** vs **Deterministic Fallback** attribution.
-- **Plan My Day**:
+  - Deterministic medical symptom guardrail (`safetyGuardrail.ts`) that immediately detects emergency symptoms (e.g. chest pain, severe breathlessness, wheezing, fainting) across direct and third-person phrasing variants, enforcing immediate medical triage and blocking unsafe AI output.
+- **Plan My Day & Cleaner-Window Planner**:
   - Visual 18-hour (5 AM–10 PM) hourly strip for **Today** and **Tomorrow** highlighting the cleanest available window.
   - Schedule activities, inspect projected peak AQI and PM2.5, and shift activities to cleaner forecast windows with one click.
-- **Forecast Outlook**:
-  - 48-hour trajectory chart, near-term 6-hour direction summary, tomorrow's projected range, fine vs. coarse particulate (`PM2.5` vs `PM10`) comparison chart, and 24-hour breakdown table/cards.
-- **Explore & Compare Cities**:
+- **Forecast Outlook & Uncertainty Disclosures**:
+  - 48-hour trajectory chart, near-term 6-hour direction summary, tomorrow's projected range with explicit heuristic uncertainty estimates (±7% to ±25%), fine vs. coarse particulate (`PM2.5` vs `PM10`) comparison chart, and 24-hour breakdown table/cards.
+- **Explore & Compare Cities & The 3D Earth Experience**:
   - Live multi-city dashboard across major Indian metros (`New Delhi`, `Mumbai`, `Bengaluru`, `Chennai`, `Kolkata`, `Hyderabad`, `Pune`, `Ahmedabad`) and global benchmarks (`Singapore`, `Tokyo`, `London`), plus global Open-Meteo city search and head-to-head city comparison.
+  - **Interactive 3D Earth (`ExploreEarthCanvas` & `LandingEarthCanvas`)**: Built with Three.js, featuring procedural daytime surface textures, specular ocean shading, cloud layers, and atmospheric scattering halos. In Explore mode, interactive 3D latitude/longitude coordinate markers represent cities worldwide color-coded by US AQI severity tiers (Good, Moderate, Unhealthy for Sensitive Groups, Unhealthy, Very Unhealthy, Hazardous) with rotation, click-to-select city inspection, and smooth orbital controls.
+- **Learn & Discover (Educational Centre)**:
+  - Comprehensive educational breakdown covering all 7 pollutants (`PM2.5`, `PM10`, `NO2`, `O3`, `CO`, `SO2`, `NH3`), 9 emission sources, and a 3-layer protection model (Personal, Community, Systemic Policy) with plain-language explanations and FAQs.
 - **Accessibility & Theme Support**:
   - Light and dark modes, `prefers-reduced-motion` support across gauges and charts, keyboard-accessible modal focus management, and mobile-first navigation.
-
----
-
-## Screenshots
-
-> Add final submission screenshots or captured UI frames under `docs/screenshots/` before recording or submitting, or link directly from your demo assets.
-
-| Dashboard (Home) | AI Air-Quality Advisor |
-| --- | --- |
-| *Placeholder: `docs/screenshots/home-dashboard.png` — AQI Gauge, Decision Card, and Pollutant Grid* | *Placeholder: `docs/screenshots/ai-advisor.png` — Grounded Gemini response & attribution banner* |
-
-| Plan My Day | Forecast & Explore |
-| --- | --- |
-| *Placeholder: `docs/screenshots/plan-my-day.png` — 18h selector & cleaner window shift* | *Placeholder: `docs/screenshots/explore-compare.png` — Multi-city feed & head-to-head view* |
 
 ---
 
@@ -69,12 +81,13 @@ BreatheCity keeps environmental data normalization and behavioral safety rules *
 
 ```mermaid
 flowchart LR
-    UI["User Interface<br/>(Dashboard, Planner, Forecast, Explore, Advisor)"]
+    UI["User Interface<br/>(Dashboard, Planner, Forecast, Explore, Advisor, Learn)"]
     ReactApp["React Application<br/>(Hooks, Context Builder, State)"]
     DataSvc["Environmental Data Services<br/>(Cache, In-Flight Dedup, Location Search)"]
     OpenMeteo["Open-Meteo APIs<br/>(Air Quality CAMS, Weather, Geocoding)"]
     NormCalc["AQI Normalization & Calculation<br/>(Unit Conversion, Freshness, IN/US/EU Scales)"]
     Decision["Deterministic Decision Engine<br/>(GO / CAUTION / MODIFY / POSTPONE)"]
+    Guardrail["Deterministic Safety Guardrail<br/>(Emergency Symptom Detection)"]
     Backend["AI Advisor Backend<br/>(Express POST /api/advisor · Server API Key)"]
     Gemini["Gemini API<br/>(Structured JSON · Model Failover)"]
 
@@ -84,7 +97,8 @@ flowchart LR
     DataSvc --> NormCalc
     NormCalc -->|Modeled data labeled<br/>vs. station data| Decision
     Decision -->|Primary safety verdict| ReactApp
-    ReactApp -->|Grounded EnvironmentalContext| Backend
+    ReactApp -->|Grounded EnvironmentalContext| Guardrail
+    Guardrail -->|Symptom check & routing| Backend
     Backend <-->|Server-side key only| Gemini
     Backend -->|Contextual explanation<br/>or deterministic fallback| UI
 ```
@@ -98,16 +112,16 @@ flowchart LR
 
 ---
 
-## Data Flow
+## Data Flow & Caching
 
 1. **Location selection**: Defaults to New Delhi or loads the user's saved city from `localStorage`; supports Open-Meteo geocoding search and optional on-demand browser geolocation.
-2. **Telemetry fetch**: `openMeteoProvider.ts` fetches current + 3-day hourly + 1 past-day air-quality and weather feeds in parallel (12s timeout, request deduplication, 10-minute bounded cache). Weather outages degrade gracefully without breaking AQI display.
+2. **Telemetry fetch (`openMeteoProvider.ts`)**: Fetches current + 3-day hourly + 1 past-day air-quality and weather feeds in parallel with a 12s timeout, request deduplication, and a 10-minute in-memory bounded cache (`isCached` flag tracked for provenance transparency). Weather outages degrade gracefully without breaking AQI display.
 3. **Normalization (`normalizer.ts`)**:
    - Converts `carbon_monoxide` from `µg/m³` to `mg/m³`.
    - Leaves missing/unsupported pollutants (such as `NH3`) explicitly `null`—never `0`.
    - Computes reading freshness (`fresh` ≤ 90m, `aging` ≤ 240m, `stale` > 240m) using the API's `utc_offset_seconds`.
    - Calculates trailing 24h/8h modeled **Indian NAQI** only when ≥ 18 trailing hours and ≥ 3 pollutants (including PM2.5 or PM10) exist; otherwise falls back to **US EPA AQI**.
-4. **Decision & planning**: `decisionEngine.ts` and `plannerService.ts` score current exposure and forecast slots in the city's local ISO timezone.
+4. **Decision & planning**: `decisionEngine.ts` and `plannerService.ts` score current exposure and forecast slots in the city's local ISO timezone, evaluating contiguous cleaner-window blocks.
 5. **Advisor request**: `AdvisorView.tsx` builds a compact `EnvironmentalContext` via `contextBuilder.ts` and calls `/api/advisor` with the user's question and up to 4 prior non-error conversation turns.
 
 ---
@@ -117,30 +131,27 @@ flowchart LR
 The `/api/advisor` endpoint in `server.ts` uses `@google/genai` with schema-constrained JSON output (`responseMimeType: 'application/json'`, `responseSchema`) and multiple reliability safeguards:
 
 - **Model failover chain**: `gemini-3.5-flash-lite` → `gemini-3.5-flash` → `gemini-3.6-flash`.
-- **Bounded timeouts**: 10-second per-attempt server timeout; 32-second client `AbortController` timeout.
-- **Smart retry & quota protection**:
-  - `429` (rate limit / quota), `400`, `401`/`403`, `404`, and `504` timeouts are marked non-retryable to avoid infinite loops or unnecessary quota burn.
-  - Auth/bad-request errors stop model failover immediately.
-  - Transient capacity errors (`503`/empty response) allow at most one calm jittered retry after the candidate chain.
-- **Input validation & error hygiene**: Empty/oversized questions, missing context, malformed JSON (`400 BAD_JSON`), and oversized payloads (`413 PAYLOAD_TOO_LARGE`) return structured JSON errors without stack traces, and API key patterns are redacted from internal error details.
-- **Deterministic fallback**: Whenever live AI is unavailable, `AdvisorView` displays rule-based local guidance labeled **Local Environmental Guidance (Deterministic Fallback — Not AI)** alongside a **Retry AI** button that retries in place without duplicating the user's message.
+- **Bounded timeouts**: Maximum 7.5 seconds per model attempt, with an overall server processing budget of 22 seconds. The frontend uses a 28-second `AbortController` timeout.
+- **Smart retry and quota protection**:
+  - Retryable upstream failures allow the handler to continue through the candidate model chain.
+  - Authentication errors, invalid model requests, and client cancellations stop further model attempts.
+  - If a retryable failure occurs and sufficient time remains, the handler performs at most one additional retry using `gemini-3.5-flash-lite`, after a short jittered delay.
+  - Remaining time is checked before each attempt and retry to keep processing within the overall budget.
+- **Input validation and error hygiene**: Empty or oversized questions, missing environmental context, malformed JSON, and oversized payloads return structured errors. API key patterns are redacted from internal error details.
+- **Deterministic fallback**: When live AI is unavailable, `AdvisorView` displays rule-based local guidance labeled **Local Environmental Guidance (Deterministic Fallback — Not AI)** alongside a **Retry AI** button.
+
+Deterministic safety guardrails remain independent of Gemini availability.
 
 ---
 
-## Deterministic Decision Engine
+## Deterministic Decision Engine & Safety Guardrails
 
-`src/services/decision/decisionEngine.ts` normalizes the active AQI standard (`IN_NAQI`, `US_AQI`, or `EU_EAQI` mapped onto a unified internal reference score, with a PM2.5 fallback if AQI is missing) and applies additive deterministic risk modifiers for:
-
-- **Sensitivity group**: `+35` for respiratory sensitivity; `+25` for children or older adults.
-- **Exertion intensity**: `+30` for vigorous (`running`, `cycling`, `outdoor_sports`); `+12` for moderate.
-- **Exposure duration**: `+20` for `>= 90` minutes; `+8` for `>= 45` minutes.
-- **Pollutant & weather triggers**: `+12` for elevated `NO2 >= 80 µg/m³` during commutes/cycling; `+12` for `O3 >= 100 µg/m³` during non-low intensity; `+10` for calm wind (`< 5 km/h`) above moderate AQI; `+10` when the 6-hour forecast trend is worsening.
-
-Outputs map to `GO` (`<= 75`), `CAUTION` (`<= 135`), `MODIFY` (`<= 215`), or `POSTPONE` (`> 215`), with tailored protective framing (such as fitted N95/FFP2 masks and enclosed transit) for essential travel (`commute`, `school_college`).
+- **Decision Engine (`decisionEngine.ts`)**: Normalizes the active AQI standard (`IN_NAQI`, `US_AQI`, or `EU_EAQI`) onto a unified internal reference score and applies additive deterministic risk modifiers for sensitivity group, exertion intensity, exposure duration, high NO2/O3 concentrations, calm winds, and worsening 6-hour forecast trends. Outputs map to `GO` (`<= 75`), `CAUTION` (`<= 135`), `MODIFY` (`<= 215`), or `POSTPONE` (`> 215`).
+- **Symptom Safety Guardrail (`safetyGuardrail.ts`)**: Scans user queries for emergency symptoms (chest pain/tightness, severe shortness of breath, asthma attacks, wheezing, fainting) across first-person, third-person, direct, and conversational variants. When triggered, it bypasses LLM calls entirely and enforces immediate medical emergency triage (`urgent_emergency`).
 
 ---
 
-## Data Sources
+## Data Sources & Provenance
 
 | Data Category | Provider | Endpoints / Notes |
 | --- | --- | --- |
@@ -169,7 +180,7 @@ Outputs map to `GO` (`<= 75`), `CAUTION` (`<= 135`), `MODIFY` (`<= 215`), or `PO
 
 ## Technology Stack
 
-- **Frontend**: React 19, TypeScript, Vite 8, Tailwind CSS v4 (`@tailwindcss/vite`), Lucide React, Recharts 3, Motion
+- **Frontend**: React 19, TypeScript, Vite 8, Tailwind CSS v4 (`@tailwindcss/vite`), Lucide React, Recharts 3, Motion, Three.js
 - **Backend**: Node.js (v22+), Express 4, `@google/genai`, `dotenv`, `tsx`
 - **Testing & Quality**: Node built-in test runner (`tsx --test`), TypeScript compiler (`tsc --noEmit`)
 
@@ -223,10 +234,10 @@ Open `http://localhost:3000` in your browser.
 
 ---
 
-## Testing
+## Testing & Quality Assurance
 
 ```bash
-# Run all unit & integration tests (20 tests across AQI math, normalizer, decision engine, planner, location, AI helpers)
+# Run all 59 unit & integration tests (covering AQI math, normalizer, decision engine, planner, location, AI helpers, safety guardrails)
 npm test
 
 # Run TypeScript typechecking
@@ -235,7 +246,7 @@ npm run lint
 
 ---
 
-## Production Build
+## Production Build & Deployment
 
 ```bash
 # Build static client assets into dist/
@@ -245,15 +256,13 @@ npm run build
 NODE_ENV=production npm start
 ```
 
-To remove build artifacts before committing or archiving:
+To remove build artifacts before archiving:
 
 ```bash
 npm run clean
 ```
 
----
-
-## Deployment Instructions
+### Deployment Instructions
 
 BreatheCity runs as a single Node.js + Express web service (`server.ts`) that serves both the compiled Vite SPA (`dist/`) and the `/api/*` backend routes:
 

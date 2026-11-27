@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   AirQualityDataError,
   evaluateFreshness,
+  formatCityLocalTime,
   normalizeOpenMeteoData,
 } from '../services/air-quality/normalizer.ts';
 import { DEFAULT_LOCATION } from '../services/location/cities.ts';
@@ -192,4 +193,141 @@ test('resolvePlannerDateKeys keeps Today vs Tomorrow accurate during late-night 
     },
   ]);
   assert.deepEqual(keys, ['2026-11-26', '2026-11-27']);
+});
+
+test('formatCityLocalTime formats observation timestamps in the target city timezone rather than browser timezone', () => {
+  const iso = '2026-11-26T06:00:00.000Z';
+  assert.equal(formatCityLocalTime(iso, 'Asia/Kolkata'), '11:30 AM'); // UTC+05:30
+  assert.equal(formatCityLocalTime(iso, 'Asia/Tokyo'), '03:00 PM'); // UTC+09:00
+  assert.equal(formatCityLocalTime(iso, 'America/New_York'), '01:00 AM'); // UTC-05:00
+  assert.equal(formatCityLocalTime(null, 'Asia/Kolkata'), 'Unavailable');
+});
+
+test('Indian NAQI primary dominantPollutant uses 24h/8h NAQI driver rather than instantaneous current-hour spike', () => {
+  const nowMs = Date.UTC(2026, 10, 26, 6, 0, 0); // 11:30 IST
+  const times: string[] = [];
+  const pm25: number[] = [];
+  const pm10: number[] = [];
+  const o3: number[] = [];
+  const usAqi: number[] = [];
+
+  for (let offset = -24; offset < 12; offset++) {
+    const localMs = nowMs + 19800 * 1000 + offset * 3600 * 1000;
+    const d = new Date(localMs);
+    const iso = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(
+      d.getUTCDate()
+    ).padStart(2, '0')}T${String(d.getUTCHours()).padStart(2, '0')}:00`;
+    times.push(iso);
+    // 24h avg PM10 = 300 (CPCB subIndex = 250) dominates 24h avg PM2.5 = 60 (CPCB subIndex = 100)
+    pm25.push(60);
+    pm10.push(300);
+    o3.push(35);
+    usAqi.push(155);
+  }
+
+  const raw = {
+    utc_offset_seconds: 19800,
+    timezone: 'Asia/Kolkata',
+    current: {
+      time: times[24],
+      pm2_5: 55,
+      pm10: 120, // lower instantaneous PM10 subIndex (~113)
+      ozone: 220, // instantaneous 1h ozone spike subIndex (~212), would wrongly overwrite PM10
+      nitrogen_dioxide: 30,
+      us_aqi: 155,
+      european_aqi: 60,
+    },
+    hourly: {
+      time: times,
+      pm2_5: pm25,
+      pm10,
+      ozone: o3,
+      us_aqi: usAqi,
+    },
+  };
+
+  const indiaNormalized = normalizeOpenMeteoData(raw, null, DEFAULT_LOCATION, nowMs);
+  assert.equal(indiaNormalized.primaryAqi.standard, 'IN_NAQI');
+  assert.equal(indiaNormalized.dominantPollutant, 'pm10');
+  assert.equal(indiaNormalized.dominantPollutantLabel, 'PM10');
+
+  // Non-Indian location using US_AQI without Open-Meteo us_aqi_* subindices must not leak CPCB fallback
+  const globalNormalized = normalizeOpenMeteoData(
+    raw,
+    null,
+    { ...DEFAULT_LOCATION, id: 'jp-tokyo', name: 'Tokyo', country: 'Japan', isIndia: false },
+    nowMs
+  );
+  assert.equal(globalNormalized.primaryAqi.standard, 'US_AQI');
+  assert.equal(globalNormalized.dominantPollutant, null);
+  assert.equal(globalNormalized.dominantPollutantLabel, null);
+  assert.equal(globalNormalized.availableIndices.US_AQI.dominantPollutant, null);
+  assert.equal(globalNormalized.availableIndices.US_AQI.dominantPollutantLabel, null);
+});
+
+test('normalizeOpenMeteoData preserves standard-specific dominant pollutants from Open-Meteo subindices and labels modeled 1-hour cards', () => {
+  const nowMs = Date.UTC(2026, 10, 26, 6, 0, 0); // 11:30 IST
+  const times: string[] = [];
+  const pm25: number[] = [];
+  const pm10: number[] = [];
+  const o3: number[] = [];
+
+  for (let offset = -24; offset < 6; offset++) {
+    const localMs = nowMs + 19800 * 1000 + offset * 3600 * 1000;
+    const d = new Date(localMs);
+    const iso = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(
+      d.getUTCDate()
+    ).padStart(2, '0')}T${String(d.getUTCHours()).padStart(2, '0')}:00`;
+    times.push(iso);
+    pm25.push(55);
+    pm10.push(280); // CPCB 24h PM10 subindex (~230) > PM2.5 subindex (~92) -> IN_NAQI driver is pm10
+    o3.push(110);
+  }
+
+  const raw = {
+    utc_offset_seconds: 19800,
+    timezone: 'Asia/Kolkata',
+    current: {
+      time: times[24],
+      pm2_5: 55,
+      pm10: 280,
+      ozone: 110,
+      nitrogen_dioxide: 30,
+      sulphur_dioxide: 12,
+      carbon_monoxide: 700,
+      us_aqi: 151,
+      us_aqi_pm2_5: 151,
+      us_aqi_pm10: 120,
+      us_aqi_ozone: 85,
+      us_aqi_nitrogen_dioxide: 28,
+      us_aqi_sulphur_dioxide: 15,
+      us_aqi_carbon_monoxide: 10,
+      european_aqi: 78,
+      european_aqi_pm2_5: 55,
+      european_aqi_pm10: 62,
+      european_aqi_ozone: 78,
+      european_aqi_nitrogen_dioxide: 20,
+      european_aqi_sulphur_dioxide: 10,
+    },
+    hourly: {
+      time: times,
+      pm2_5: pm25,
+      pm10,
+      ozone: o3,
+    },
+  };
+
+  const normalized = normalizeOpenMeteoData(raw, null, DEFAULT_LOCATION, nowMs);
+  assert.equal(normalized.availableIndices.IN_NAQI.dominantPollutant, 'pm10');
+  assert.equal(normalized.availableIndices.IN_NAQI.dominantPollutantLabel, 'PM10');
+  assert.equal(normalized.availableIndices.US_AQI.dominantPollutant, 'pm2_5');
+  assert.equal(normalized.availableIndices.US_AQI.dominantPollutantLabel, 'PM2.5');
+  assert.equal(normalized.availableIndices.EU_EAQI.dominantPollutant, 'o3');
+  assert.equal(normalized.availableIndices.EU_EAQI.dominantPollutantLabel, 'O3');
+
+  // Modeled pollutant cards must reflect 1-hour modeled averaging rather than claiming 24h/8h station averages
+  assert.equal(normalized.pollutants.pm2_5.averagingPeriod, 'Modeled 1-hour');
+  assert.equal(normalized.pollutants.o3.averagingPeriod, 'Modeled 1-hour');
+  assert.equal(normalized.pollutants.co.averagingPeriod, 'Modeled 1-hour');
+  assert.equal(normalized.pollutants.nh3.averagingPeriod, 'Station-only');
 });

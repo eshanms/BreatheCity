@@ -73,6 +73,12 @@ export function isIndianBoundingBox(lat: number, lon: number): boolean {
   return lat >= 6.4 && lat <= 37.2 && lon >= 68.1 && lon <= 97.5;
 }
 
+export function formatCoordinates(lat: number, lon: number): string {
+  const latDir = lat >= 0 ? 'N' : 'S';
+  const lonDir = lon >= 0 ? 'E' : 'W';
+  return `${Math.abs(lat).toFixed(2)}°${latDir}, ${Math.abs(lon).toFixed(2)}°${lonDir}`;
+}
+
 export interface GeolocationProviderLike {
   getCurrentPosition: (
     success: (pos: { coords: { latitude: number; longitude: number } }) => void,
@@ -107,7 +113,7 @@ export async function detectCurrentLocation(
           location: {
             id: `gps-${lat}-${lon}`,
             name: 'Current Coordinates',
-            stateOrRegion: `${lat.toFixed(2)}°N, ${lon.toFixed(2)}°E`,
+            stateOrRegion: formatCoordinates(lat, lon),
             country: inIndia ? 'India' : 'Detected Area',
             countryCode: inIndia ? 'IN' : '',
             latitude: lat,

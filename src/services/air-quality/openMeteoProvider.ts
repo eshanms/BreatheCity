@@ -1,5 +1,5 @@
 import type { LocationInfo, NormalizedAirQualityData } from '../../types/airQuality';
-import { AirQualityDataError, normalizeOpenMeteoData } from './normalizer';
+import { AirQualityDataError, evaluateFreshness, normalizeOpenMeteoData } from './normalizer';
 
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const REQUEST_TIMEOUT_MS = 12000;
@@ -80,7 +80,16 @@ export async function fetchOpenMeteoAirQuality(
   if (!options.bypassCache) {
     const cached = responseCache.get(key);
     if (cached && cached.expiresAt > now) {
-      return cached.data;
+      const updatedFreshness = evaluateFreshness(cached.data.provenance.timestampIso, now);
+      return {
+        ...cached.data,
+        provenance: {
+          ...cached.data.provenance,
+          ageMinutes: updatedFreshness.ageMinutes,
+          freshness: updatedFreshness.freshness,
+          isCached: true,
+        },
+      };
     }
   }
 
@@ -90,11 +99,33 @@ export async function fetchOpenMeteoAirQuality(
   }
 
   const task = (async () => {
+    const aqFields = [
+      'pm10',
+      'pm2_5',
+      'carbon_monoxide',
+      'nitrogen_dioxide',
+      'sulphur_dioxide',
+      'ozone',
+      'us_aqi',
+      'us_aqi_pm2_5',
+      'us_aqi_pm10',
+      'us_aqi_nitrogen_dioxide',
+      'us_aqi_ozone',
+      'us_aqi_sulphur_dioxide',
+      'us_aqi_carbon_monoxide',
+      'european_aqi',
+      'european_aqi_pm2_5',
+      'european_aqi_pm10',
+      'european_aqi_nitrogen_dioxide',
+      'european_aqi_ozone',
+      'european_aqi_sulphur_dioxide',
+    ].join(',');
+
     const aqParams = new URLSearchParams({
       latitude: location.latitude.toString(),
       longitude: location.longitude.toString(),
-      current: 'pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone,us_aqi,european_aqi',
-      hourly: 'pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone,us_aqi,european_aqi',
+      current: aqFields,
+      hourly: aqFields,
       timezone: 'auto',
       past_days: '1',
       forecast_days: '3',
@@ -111,7 +142,7 @@ export async function fetchOpenMeteoAirQuality(
     });
 
     const aqUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?${aqParams.toString()}`;
-    const wxUrl = `https://api-open-meteo.com/v1/forecast?${wxParams.toString()}`.replace('api-open-meteo.com', 'api.open-meteo.com');
+    const wxUrl = `https://api.open-meteo.com/v1/forecast?${wxParams.toString()}`;
 
     const [aqRaw, wxRaw] = await Promise.all([
       fetchJsonWithTimeout(aqUrl),

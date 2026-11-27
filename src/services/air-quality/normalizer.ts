@@ -45,7 +45,18 @@ export interface OpenMeteoAirQualityRaw {
     sulphur_dioxide?: number | null;
     ozone?: number | null;
     us_aqi?: number | null;
+    us_aqi_pm2_5?: number | null;
+    us_aqi_pm10?: number | null;
+    us_aqi_nitrogen_dioxide?: number | null;
+    us_aqi_ozone?: number | null;
+    us_aqi_sulphur_dioxide?: number | null;
+    us_aqi_carbon_monoxide?: number | null;
     european_aqi?: number | null;
+    european_aqi_pm2_5?: number | null;
+    european_aqi_pm10?: number | null;
+    european_aqi_nitrogen_dioxide?: number | null;
+    european_aqi_ozone?: number | null;
+    european_aqi_sulphur_dioxide?: number | null;
   };
   hourly?: {
     time?: string[];
@@ -56,7 +67,18 @@ export interface OpenMeteoAirQualityRaw {
     sulphur_dioxide?: Array<number | null>;
     ozone?: Array<number | null>;
     us_aqi?: Array<number | null>;
+    us_aqi_pm2_5?: Array<number | null>;
+    us_aqi_pm10?: Array<number | null>;
+    us_aqi_nitrogen_dioxide?: Array<number | null>;
+    us_aqi_ozone?: Array<number | null>;
+    us_aqi_sulphur_dioxide?: Array<number | null>;
+    us_aqi_carbon_monoxide?: Array<number | null>;
     european_aqi?: Array<number | null>;
+    european_aqi_pm2_5?: Array<number | null>;
+    european_aqi_pm10?: Array<number | null>;
+    european_aqi_nitrogen_dioxide?: Array<number | null>;
+    european_aqi_ozone?: Array<number | null>;
+    european_aqi_sulphur_dioxide?: Array<number | null>;
   };
 }
 
@@ -147,6 +169,43 @@ function formatDateLabel(localIso: string): string {
   return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
+/**
+ * Formats an ISO timestamp in the city's IANA timezone (e.g. "Asia/Kolkata") rather than the
+ * browser's local timezone. Safely falls back if timezone is absent, "auto", or invalid.
+ */
+export function formatCityLocalTime(
+  timestampIso: string | null,
+  timezone?: string | null
+): string {
+  if (!timestampIso) return 'Unavailable';
+  const dt = new Date(timestampIso);
+  if (!Number.isFinite(dt.getTime())) return 'Unavailable';
+
+  const cleanTz =
+    typeof timezone === 'string' &&
+    timezone.trim().length > 0 &&
+    timezone.trim().toLowerCase() !== 'auto'
+      ? timezone.trim()
+      : undefined;
+
+  if (cleanTz) {
+    try {
+      return new Intl.DateTimeFormat('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: cleanTz,
+      }).format(dt);
+    } catch {
+      // Fall back if upstream returns a non-IANA timezone label
+    }
+  }
+
+  return new Intl.DateTimeFormat('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(dt);
+}
+
 function averageValid(values: Array<number | null>): number | null {
   const valid = values.filter((v): v is number => v !== null && Number.isFinite(v));
   if (valid.length === 0) return null;
@@ -155,14 +214,78 @@ function averageValid(values: Array<number | null>): number | null {
 }
 
 const POLLUTANT_META: Record<PollutantId, { label: string; formula: string; unit: 'µg/m³' | 'mg/m³'; period: string }> = {
-  pm2_5: { label: 'Fine Particulate Matter', formula: 'PM2.5', unit: 'µg/m³', period: 'Hourly modeled' },
-  pm10: { label: 'Coarse Particulate Matter', formula: 'PM10', unit: 'µg/m³', period: 'Hourly modeled' },
-  no2: { label: 'Nitrogen Dioxide', formula: 'NO2', unit: 'µg/m³', period: 'Hourly modeled' },
-  o3: { label: 'Ground-Level Ozone', formula: 'O3', unit: 'µg/m³', period: 'Hourly modeled' },
-  co: { label: 'Carbon Monoxide', formula: 'CO', unit: 'mg/m³', period: 'Hourly modeled' },
-  so2: { label: 'Sulphur Dioxide', formula: 'SO2', unit: 'µg/m³', period: 'Hourly modeled' },
+  pm2_5: { label: 'Fine Particulate Matter', formula: 'PM2.5', unit: 'µg/m³', period: 'Modeled 1-hour' },
+  pm10: { label: 'Coarse Particulate Matter', formula: 'PM10', unit: 'µg/m³', period: 'Modeled 1-hour' },
+  no2: { label: 'Nitrogen Dioxide', formula: 'NO2', unit: 'µg/m³', period: 'Modeled 1-hour' },
+  o3: { label: 'Ground-Level Ozone', formula: 'O3', unit: 'µg/m³', period: 'Modeled 1-hour' },
+  co: { label: 'Carbon Monoxide', formula: 'CO', unit: 'mg/m³', period: 'Modeled 1-hour' },
+  so2: { label: 'Sulphur Dioxide', formula: 'SO2', unit: 'µg/m³', period: 'Modeled 1-hour' },
   nh3: { label: 'Ammonia', formula: 'NH3', unit: 'µg/m³', period: 'Station-only' },
 };
+
+const US_SUBINDEX_FIELDS: Partial<Record<PollutantId, keyof NonNullable<OpenMeteoAirQualityRaw['current']>>> = {
+  pm2_5: 'us_aqi_pm2_5',
+  pm10: 'us_aqi_pm10',
+  no2: 'us_aqi_nitrogen_dioxide',
+  o3: 'us_aqi_ozone',
+  so2: 'us_aqi_sulphur_dioxide',
+  co: 'us_aqi_carbon_monoxide',
+};
+
+const EU_SUBINDEX_FIELDS: Partial<Record<PollutantId, keyof NonNullable<OpenMeteoAirQualityRaw['current']>>> = {
+  pm2_5: 'european_aqi_pm2_5',
+  pm10: 'european_aqi_pm10',
+  no2: 'european_aqi_nitrogen_dioxide',
+  o3: 'european_aqi_ozone',
+  so2: 'european_aqi_sulphur_dioxide',
+};
+
+function extractOpenMeteoSubIndices(
+  aq: OpenMeteoAirQualityRaw,
+  fieldMap: Partial<Record<PollutantId, keyof NonNullable<OpenMeteoAirQualityRaw['current']>>>,
+  overallAqi: number | null
+): {
+  dominantPollutant: PollutantId | null;
+  dominantPollutantLabel: string | null;
+  subIndices: Partial<Record<PollutantId, number>>;
+} {
+  if (overallAqi === null) {
+    return { dominantPollutant: null, dominantPollutantLabel: null, subIndices: {} };
+  }
+
+  const times = Array.isArray(aq.hourly?.time) ? aq.hourly!.time! : [];
+  const currentIdx =
+    aq.current?.time && times.length > 0 ? times.indexOf(aq.current.time) : -1;
+
+  const subIndices: Partial<Record<PollutantId, number>> = {};
+  let maxSub = -1;
+  let dominant: PollutantId | null = null;
+
+  for (const id of Object.keys(fieldMap) as PollutantId[]) {
+    const field = fieldMap[id];
+    if (!field) continue;
+    const fromCurrent = finiteOrNull(aq.current?.[field]);
+    const hourlySeries = aq.hourly?.[field as keyof NonNullable<OpenMeteoAirQualityRaw['hourly']>];
+    const fromHourly =
+      currentIdx >= 0 && Array.isArray(hourlySeries)
+        ? finiteOrNull(hourlySeries[currentIdx])
+        : null;
+    const val = fromCurrent ?? fromHourly;
+    if (val !== null && val >= 0) {
+      subIndices[id] = val;
+      if (val > maxSub) {
+        maxSub = val;
+        dominant = id;
+      }
+    }
+  }
+
+  return {
+    dominantPollutant: dominant,
+    dominantPollutantLabel: dominant ? POLLUTANT_META[dominant].formula : null,
+    subIndices,
+  };
+}
 
 export function normalizeOpenMeteoData(
   aqRaw: unknown,
@@ -277,6 +400,14 @@ export function normalizeOpenMeteoData(
   const usAqiVal = finiteOrNull(aq.current?.us_aqi);
   const euAqiVal = finiteOrNull(aq.current?.european_aqi);
 
+  const usSubAttribution = extractOpenMeteoSubIndices(aq, US_SUBINDEX_FIELDS, usAqiVal);
+  const euSubAttribution = extractOpenMeteoSubIndices(aq, EU_SUBINDEX_FIELDS, euAqiVal);
+
+  const inDominantId: PollutantId | null =
+    naqiCalc.aqi !== null && naqiCalc.dominantPollutant !== null
+      ? naqiCalc.dominantPollutant
+      : null;
+
   const inNaqiIndex: AqiIndexValue = {
     standard: 'IN_NAQI',
     standardName: 'Indian NAQI (24h Modeled Estimate)',
@@ -287,6 +418,9 @@ export function normalizeOpenMeteoData(
     note: naqiCalc.aqi !== null
       ? 'Estimated from trailing 24h/8h modeled concentrations using CPCB breakpoints. Not a live CPCB ground monitoring station reading.'
       : naqiCalc.reason,
+    dominantPollutant: inDominantId,
+    dominantPollutantLabel: inDominantId ? POLLUTANT_META[inDominantId].formula : null,
+    subIndices: naqiCalc.aqi !== null ? naqiCalc.subIndices : {},
   };
 
   const usAqiIndex: AqiIndexValue = {
@@ -296,7 +430,10 @@ export function normalizeOpenMeteoData(
     category: getUsAqiCategory(usAqiVal),
     dataType: 'modeled',
     isOfficialStationCalculation: false,
-    note: 'Modeled US EPA AQI provided directly by Open-Meteo CAMS atmospheric model.',
+    note: 'Modeled US EPA AQI provided by Open-Meteo CAMS (24h rolling PM2.5/PM10, 8h O3/CO, 1h NO2/SO2).',
+    dominantPollutant: usSubAttribution.dominantPollutant,
+    dominantPollutantLabel: usSubAttribution.dominantPollutantLabel,
+    subIndices: usSubAttribution.subIndices,
   };
 
   const euAqiIndex: AqiIndexValue = {
@@ -306,7 +443,10 @@ export function normalizeOpenMeteoData(
     category: getEuEaqiCategory(euAqiVal),
     dataType: 'modeled',
     isOfficialStationCalculation: false,
-    note: 'Modeled European Air Quality Index provided by Open-Meteo CAMS.',
+    note: 'Modeled European Air Quality Index provided by Open-Meteo CAMS (hourly EEA pollutant bands, distinct from long-term annual or 24h regulatory limits).',
+    dominantPollutant: euSubAttribution.dominantPollutant,
+    dominantPollutantLabel: euSubAttribution.dominantPollutantLabel,
+    subIndices: euSubAttribution.subIndices,
   };
 
   // For Indian locations with valid 24h/8h modeled rolling history, show the clearly labeled
@@ -314,19 +454,13 @@ export function normalizeOpenMeteoData(
   const primaryAqi: AqiIndexValue =
     location.isIndia && inNaqiIndex.value !== null ? inNaqiIndex : usAqiIndex;
 
-  // Build pollutant readings
+  // Build pollutant readings (1-hour modeled concentrations with indicative CPCB reference bands)
   const pollutants = {} as Record<PollutantId, PollutantReading>;
-  let dominantId: PollutantId | null = null;
-  let maxSub = -1;
 
   for (const id of Object.keys(POLLUTANT_META) as PollutantId[]) {
     const meta = POLLUTANT_META[id];
     const val = currentValues[id];
     const sub = computeCpcbSubIndex(id, val);
-    if (sub !== null && sub > maxSub) {
-      maxSub = sub;
-      dominantId = id;
-    }
     pollutants[id] = {
       id,
       label: meta.label,
@@ -338,6 +472,9 @@ export function normalizeOpenMeteoData(
       statusNote: describePollutantLevel(id, val),
     };
   }
+
+  // Dominant pollutant always matches primaryAqi's own standard (never fabricated from CPCB for US/EU)
+  const dominantId: PollutantId | null = primaryAqi.dominantPollutant ?? null;
 
   // Compute upcoming 24h trend using hourly US AQI (consistently available across all hours)
   const upcoming24 = hourly.filter((h) => h.isFuture).slice(0, 24);
@@ -356,6 +493,7 @@ export function normalizeOpenMeteoData(
       fetchedAtIso: new Date(nowMs).toISOString(),
       ageMinutes,
       freshness,
+      isCached: false,
       explanation:
         'Regional atmospheric model grid (~10–40 km resolution). Represents modeled ambient conditions rather than a street-level CPCB monitoring station.',
     },

@@ -37,6 +37,9 @@ export interface AqiIndexValue {
   dataType: DataOriginType;
   isOfficialStationCalculation: boolean;
   note: string;
+  dominantPollutant?: PollutantId | null;
+  dominantPollutantLabel?: string | null;
+  subIndices?: Partial<Record<PollutantId, number>>;
 }
 
 export interface WeatherConditions {
@@ -87,6 +90,7 @@ export interface DataProvenance {
   fetchedAtIso: string;
   ageMinutes: number | null;
   freshness: FreshnessStatus;
+  isCached?: boolean;
   explanation: string;
 }
 

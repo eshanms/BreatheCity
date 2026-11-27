@@ -55,7 +55,12 @@ export interface EnvironmentalContext {
   };
 }
 
-export type AdvisorSourceType = 'gemini-ai' | 'deterministic-fallback';
+export type AdvisorSourceType =
+  | 'gemini-ai'
+  | 'deterministic-fallback'
+  | 'deterministic-guardrail';
+
+export type SymptomSafetyLevel = 'none' | 'non_urgent_symptom' | 'urgent_emergency';
 
 export interface AdvisorStructuredResponse {
   recommendation: string;
@@ -68,6 +73,7 @@ export interface AdvisorStructuredResponse {
   modelUsed?: string;
   isAiGenerated?: boolean;
   sourceType?: AdvisorSourceType;
+  safetyLevel?: SymptomSafetyLevel;
 }
 
 export interface AdvisorHistoryTurn {

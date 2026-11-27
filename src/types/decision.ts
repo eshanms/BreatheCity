@@ -22,6 +22,10 @@ export interface DecisionInput {
   pm10: number | null;
   no2: number | null;
   o3: number | null;
+  /** Ambient sulphur dioxide in µg/m³ (optional for backward compatibility). */
+  so2?: number | null;
+  /** Ambient carbon monoxide in mg/m³ (optional for backward compatibility). */
+  co?: number | null;
   dominantPollutant: PollutantId | null;
   freshness: FreshnessStatus;
   dataType: DataOriginType;
@@ -31,6 +35,8 @@ export interface DecisionInput {
   sensitivity: SensitivityGroup;
   windSpeedKmh: number | null;
   trendDirection: 'improving' | 'worsening' | 'steady' | 'insufficient';
+  /** Distinguishes current ambient evaluation from hourly or multi-hour forecast evaluation. */
+  evaluationContext?: 'current' | 'hourly_forecast' | 'window_forecast';
 }
 
 export interface DecisionResult {

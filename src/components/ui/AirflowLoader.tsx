@@ -6,17 +6,17 @@ interface AirflowLoaderProps {
 
 /**
  * Custom atmospheric airflow & particle loading visualization
- * plus structural skeleton blocks. Respects prefers-reduced-motion via CSS.
+ * plus structural skeleton blocks. Preserved smoothly in the icy-blue/navy design system.
  */
 export const AirflowLoader: React.FC<AirflowLoaderProps> = ({
   label = 'Sampling regional atmospheric conditions…',
 }) => {
   return (
     <div className="space-y-6" role="status" aria-live="polite" aria-label={label}>
-      <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900 sm:p-8">
+      <div className="relative overflow-hidden rounded-3xl border border-[#C9DFFF] bg-white p-6 shadow-[0_10px_30px_rgba(17,22,63,0.05)] dark:border-[#24326B] dark:bg-[#11163F]/90 sm:p-8">
         {/* Subtle flowing airflow streamlines */}
         <svg
-          className="pointer-events-none absolute inset-0 h-full w-full text-teal-600/20 dark:text-teal-400/15"
+          className="pointer-events-none absolute inset-0 h-full w-full text-[#3B82F6]/20 dark:text-[#C9DFFF]/18"
           viewBox="0 0 800 220"
           fill="none"
           preserveAspectRatio="none"
@@ -52,37 +52,37 @@ export const AirflowLoader: React.FC<AirflowLoaderProps> = ({
 
         <div className="relative z-10 flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
           <div className="space-y-3">
-            <p className="text-sm font-medium text-teal-700 dark:text-teal-300">{label}</p>
-            <div className="relative h-9 w-56 overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-800">
-              <div className="animate-shimmer absolute inset-0 bg-gradient-to-r from-transparent via-white/60 to-transparent dark:via-slate-700/50" />
+            <p className="text-sm font-medium text-[#11163F] dark:text-[#C9DFFF]">{label}</p>
+            <div className="relative h-9 w-56 overflow-hidden rounded-xl bg-[#EAF3FF] dark:bg-[#192359]">
+              <div className="animate-shimmer absolute inset-0 bg-gradient-to-r from-transparent via-white/80 to-transparent dark:via-[#C9DFFF]/15" />
             </div>
-            <div className="relative h-4 w-72 max-w-full overflow-hidden rounded bg-slate-100 dark:bg-slate-800">
-              <div className="animate-shimmer absolute inset-0 bg-gradient-to-r from-transparent via-white/60 to-transparent dark:via-slate-700/50" />
+            <div className="relative h-4 w-72 max-w-full overflow-hidden rounded-lg bg-[#EAF3FF] dark:bg-[#192359]">
+              <div className="animate-shimmer absolute inset-0 bg-gradient-to-r from-transparent via-white/80 to-transparent dark:via-[#C9DFFF]/15" />
             </div>
           </div>
 
           <div className="flex items-center gap-5">
-            <div className="relative h-28 w-28 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-              <div className="animate-shimmer absolute inset-0 bg-gradient-to-r from-transparent via-white/60 to-transparent dark:via-slate-700/50" />
+            <div className="relative h-28 w-28 overflow-hidden rounded-full bg-[#EAF3FF] dark:bg-[#192359]">
+              <div className="animate-shimmer absolute inset-0 bg-gradient-to-r from-transparent via-white/80 to-transparent dark:via-[#C9DFFF]/15" />
             </div>
             <div className="space-y-2.5">
-              <div className="relative h-5 w-24 overflow-hidden rounded bg-slate-100 dark:bg-slate-800" />
-              <div className="relative h-4 w-32 overflow-hidden rounded bg-slate-100 dark:bg-slate-800" />
+              <div className="relative h-5 w-24 overflow-hidden rounded-lg bg-[#EAF3FF] dark:bg-[#192359]" />
+              <div className="relative h-4 w-32 overflow-hidden rounded-lg bg-[#EAF3FF] dark:bg-[#192359]" />
             </div>
           </div>
         </div>
       </div>
 
       {/* Pollutant skeleton grid */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-        {Array.from({ length: 7 }).map((_, idx) => (
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {Array.from({ length: 6 }).map((_, idx) => (
           <div
             key={idx}
-            className="relative h-24 overflow-hidden rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+            className="relative h-28 overflow-hidden rounded-2xl border border-[#DCEBFF] bg-white p-4 shadow-[0_6px_20px_rgba(17,22,63,0.03)] dark:border-[#24326B] dark:bg-[#11163F]/85"
           >
-            <div className="h-3 w-12 rounded bg-slate-100 dark:bg-slate-800" />
-            <div className="mt-4 h-6 w-16 rounded bg-slate-100 dark:bg-slate-800" />
-            <div className="animate-shimmer absolute inset-0 bg-gradient-to-r from-transparent via-white/50 to-transparent dark:via-slate-700/40" />
+            <div className="h-3 w-12 rounded bg-[#EAF3FF] dark:bg-[#192359]" />
+            <div className="mt-4 h-6 w-16 rounded bg-[#EAF3FF] dark:bg-[#192359]" />
+            <div className="animate-shimmer absolute inset-0 bg-gradient-to-r from-transparent via-white/60 to-transparent dark:via-[#C9DFFF]/15" />
           </div>
         ))}
       </div>

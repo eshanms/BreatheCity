@@ -429,16 +429,16 @@ export function getCategoryForStandard(standard: AqiStandard, value: number | nu
 
 /**
  * Assesses an instantaneous/hourly pollutant concentration against CPCB 24h/8h reference bands
- * purely as an informational reference (never misrepresented as official CPCB AQI).
+ * purely as an indicative reference (never misrepresented as official 24h/8h CPCB compliance).
  */
 export function describePollutantLevel(id: PollutantId, value: number | null): string {
   if (value === null) return 'Not reported by source';
   const sub = computeCpcbSubIndex(id, value);
   if (sub === null) return 'Reading invalid';
-  if (sub <= 50) return 'Within Good reference band';
-  if (sub <= 100) return 'Within Satisfactory reference band';
-  if (sub <= 200) return 'Elevated (Moderate band)';
-  if (sub <= 300) return 'High (Poor band)';
-  if (sub <= 400) return 'Very high (Very Poor band)';
-  return 'Extreme (Severe band)';
+  if (sub <= 50) return 'Below CPCB 24h/8h Good benchmark (1h modeled, indicative)';
+  if (sub <= 100) return 'Below CPCB 24h/8h Satisfactory limit (1h modeled, indicative)';
+  if (sub <= 200) return 'Above CPCB 24h/8h Satisfactory limit (Moderate band, 1h modeled)';
+  if (sub <= 300) return 'High vs CPCB 24h/8h Poor benchmark (1h modeled)';
+  if (sub <= 400) return 'Very high vs CPCB 24h/8h Very Poor benchmark (1h modeled)';
+  return 'Extreme vs CPCB 24h/8h Severe benchmark (1h modeled)';
 }
