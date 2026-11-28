@@ -207,6 +207,7 @@ export async function processAdvisorRequest(
         : '';
     const prompt = `User question: ${question}${historySection}${symptomSafetyDirective}\nGrounded EnvironmentalContext:\n${JSON.stringify(sanitizedContext, null, 2)}`;
 
+    // Stay within the 22s server budget (below the 28s client timeout) and skip attempts with too little time left to succeed
     const deadlineMs = Date.now() + ADVISOR_TOTAL_BUDGET_MS;
     let lastErrorStatus = 502;
     let lastErrorCode = 'AI_UPSTREAM_ERROR';
@@ -221,6 +222,7 @@ export async function processAdvisorRequest(
     });
 
     for (const modelName of CANDIDATE_MODELS) {
+      // Return null on client disconnect so Express avoids writing to a closed socket
       if (aborted()) return null;
       const remainingMs = deadlineMs - Date.now();
       if (remainingMs < MIN_REMAINING_FOR_ATTEMPT_MS) break;
@@ -278,6 +280,7 @@ export async function processAdvisorRequest(
         code: attemptResult.code,
       });
 
+      // Fail fast on non-retryable auth/request/abort errors instead of cycling through fallback models
       if (
         attemptResult.code === 'AI_AUTH_ERROR' ||
         attemptResult.code === 'AI_BAD_REQUEST' ||
@@ -287,6 +290,7 @@ export async function processAdvisorRequest(
       }
     }
 
+    // Perform at most one jittered retry on the fastest model when a transient failure leaves enough budget
     const remainingForRetryMs = deadlineMs - Date.now();
     if (
       sawRetryableFailure &&

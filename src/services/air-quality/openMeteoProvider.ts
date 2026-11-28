@@ -59,6 +59,19 @@ async function fetchJsonWithTimeout(url: string): Promise<unknown> {
   }
 }
 
+/**
+ * Fetches modeled air-quality (3-day forecast + 1-day history) and weather data from Open-Meteo
+ * and normalizes it for the target coordinates.
+ *
+ * Behavior & invariants:
+ * - Validates latitude/longitude bounds before issuing network calls.
+ * - Uses 0.001° (~110 m) rounded cache keys with a bounded 60-entry, 10-minute TTL store and
+ *   recomputes reading `ageMinutes`/`freshness` when serving cached entries.
+ * - Coalesces concurrent non-bypass requests via `inflightRequests` to avoid duplicate network calls.
+ * - Weather endpoint failures degrade to `null` instead of failing air-quality telemetry.
+ *
+ * @throws {AirQualityDataError} On invalid coordinates, HTTP 429 rate limits, upstream HTTP errors, or timeouts.
+ */
 export async function fetchOpenMeteoAirQuality(
   location: LocationInfo,
   options: { bypassCache?: boolean } = {}
@@ -80,6 +93,7 @@ export async function fetchOpenMeteoAirQuality(
   if (!options.bypassCache) {
     const cached = responseCache.get(key);
     if (cached && cached.expiresAt > now) {
+      // Refresh ageMinutes/freshness relative to access time while flagging cache origin
       const updatedFreshness = evaluateFreshness(cached.data.provenance.timestampIso, now);
       return {
         ...cached.data,
@@ -93,6 +107,7 @@ export async function fetchOpenMeteoAirQuality(
     }
   }
 
+  // Coalesce concurrent requests for the same grid coordinate unless caller explicitly bypasses cache
   const existingInflight = inflightRequests.get(key);
   if (existingInflight && !options.bypassCache) {
     return existingInflight;

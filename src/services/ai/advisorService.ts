@@ -24,6 +24,11 @@ function normalizeStringArray(val: unknown): string[] {
   return val.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
 }
 
+/**
+ * Sends a grounded air-quality question to `/api/advisor` and validates the structured reply.
+ * Urgent medical symptoms are intercepted client-side before any network call so emergency
+ * guidance works offline; non-guardrail server replies require `isAiGenerated === true`.
+ */
 export async function askAirQualityAdvisor(
   question: string,
   context: EnvironmentalContext,

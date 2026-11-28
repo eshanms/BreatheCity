@@ -191,7 +191,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const selectedReading =
     readings.find((r) => r.location.id === selectedCityId) ?? readings[0] ?? null;
 
-  const comparedItems = readings.filter((r) => compareIds.includes(r.location.id));
+  const comparedItems = useMemo(
+    () => readings.filter((r) => compareIds.includes(r.location.id)),
+    [readings, compareIds]
+  );
 
   const comparisonSummary = useMemo(() => {
     if (comparedItems.length !== 2) return null;

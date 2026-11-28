@@ -241,6 +241,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
   const noRemainingTodayWindows =
     dayOffset === 0 && data.hourly.length > 0 && dayHourlyStrip.every((s) => s.isPast);
 
+  // Auto-advance startHour to the first upcoming Today slot so users cannot submit elapsed hours
   useEffect(() => {
     if (dayOffset !== 0) return;
     const currentSlot = dayHourlyStrip.find((s) => s.hour === startHour);

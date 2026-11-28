@@ -47,9 +47,11 @@ export const ExploreEarthCanvas: React.FC<ExploreEarthCanvasProps> = ({
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [hoverTip, setHoverTip] = useState<HoverTip | null>(null);
 
+  // Keep latest selection callback in a ref so parent re-renders never recreate the WebGL context
   const onSelectCityRef = useRef(onSelectCity);
   onSelectCityRef.current = onSelectCity;
 
+  // Expose imperative handles so readings/focus effects can update markers and camera without WebGL teardown
   const sceneHandlesRef = useRef<{
     markerGroup: THREE.Group;
     markerMeshes: THREE.Mesh[];
@@ -61,6 +63,7 @@ export const ExploreEarthCanvas: React.FC<ExploreEarthCanvasProps> = ({
     renderOnce: () => void;
   } | null>(null);
 
+  // Build WebGL scene once per reducedMotion mode; city markers and camera targets update incrementally below
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -222,6 +225,7 @@ export const ExploreEarthCanvas: React.FC<ExploreEarthCanvasProps> = ({
       if (hits.length === 0) return null;
       const firstHit = hits[0];
       const worldPos = firstHit.object.position;
+      // Cull markers on the back hemisphere (dot <= 0 relative to globe center) so clicks never select occluded cities
       if (worldPos.dot(camera.position) <= 0) return null;
       return firstHit.object as THREE.Mesh;
     };
@@ -261,11 +265,15 @@ export const ExploreEarthCanvas: React.FC<ExploreEarthCanvasProps> = ({
       }
     };
 
+    const onPointerLeave = () => {
+      setHoverTip(null);
+    };
+
     const domElem = renderer.domElement;
     domElem.addEventListener('pointerdown', onPointerDown);
     domElem.addEventListener('pointermove', onPointerMove);
     domElem.addEventListener('pointerup', onPointerUp);
-    domElem.addEventListener('pointerleave', () => setHoverTip(null));
+    domElem.addEventListener('pointerleave', onPointerLeave);
 
     const onResize = () => {
       if (!container) return;
@@ -304,6 +312,7 @@ export const ExploreEarthCanvas: React.FC<ExploreEarthCanvasProps> = ({
     rafId = requestAnimationFrame(animate);
 
     return () => {
+      // Tear down animation loop, DOM listeners, OrbitControls, and all GPU textures/geometries/materials to avoid WebGL leaks on route switches
       cancelAnimationFrame(rafId);
       sceneHandlesRef.current = null;
       controls.removeEventListener('start', onControlStart);
@@ -311,6 +320,7 @@ export const ExploreEarthCanvas: React.FC<ExploreEarthCanvasProps> = ({
       domElem.removeEventListener('pointerdown', onPointerDown);
       domElem.removeEventListener('pointermove', onPointerMove);
       domElem.removeEventListener('pointerup', onPointerUp);
+      domElem.removeEventListener('pointerleave', onPointerLeave);
       window.removeEventListener('resize', onResize);
       domElem.removeEventListener('webglcontextlost', onContextLost);
 

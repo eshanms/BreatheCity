@@ -112,6 +112,10 @@ export function degreesToCompass(deg: number | null): string | null {
   return dirs[Math.round(normalized / 22.5) % 16];
 }
 
+/**
+ * Classifies reading age against referenceNowMs into 'fresh' (<=90m), 'aging' (<=240m),
+ * 'stale' (>240m), or 'unknown'. Clamps negative skew to 0 so slightly ahead timestamps stay fresh.
+ */
 export function evaluateFreshness(
   timestampIso: string | null,
   referenceNowMs: number = Date.now()
@@ -240,6 +244,11 @@ const EU_SUBINDEX_FIELDS: Partial<Record<PollutantId, keyof NonNullable<OpenMete
   so2: 'european_aqi_sulphur_dioxide',
 };
 
+/**
+ * Extracts upstream Open-Meteo per-pollutant sub-indices and dominant contributor for US/EU AQI.
+ * Returns empty attribution whenever overallAqi is null so a dominant pollutant is never inferred
+ * without a valid parent index, falling back from current to matching hourly slots when needed.
+ */
 function extractOpenMeteoSubIndices(
   aq: OpenMeteoAirQualityRaw,
   fieldMap: Partial<Record<PollutantId, keyof NonNullable<OpenMeteoAirQualityRaw['current']>>>,
@@ -287,6 +296,19 @@ function extractOpenMeteoSubIndices(
   };
 }
 
+/**
+ * Validates and normalizes raw Open-Meteo CAMS air-quality and weather payloads into the app's
+ * unified telemetry model.
+ *
+ * Key invariants:
+ * - Converts Open-Meteo carbon monoxide from µg/m³ to mg/m³ for CPCB alignment (NH3 stays null as unsupported).
+ * - Marks hourly points within the trailing 30-minute boundary as `isFuture` so the current hour remains plannable.
+ * - Estimates modeled Indian NAQI only when trailing history meets minimum coverage (>=18h of 24h, >=6h of 8h);
+ *   otherwise Indian locations cleanly fall back to modeled `US_AQI` as `primaryAqi`.
+ * - Missing weather data degrades to null fields without failing air-quality normalization.
+ *
+ * @throws {AirQualityDataError} With code 'MALFORMED_RESPONSE' if `aqRaw` is not an object or lacks both `current` and `hourly`.
+ */
 export function normalizeOpenMeteoData(
   aqRaw: unknown,
   weatherRaw: unknown | null,

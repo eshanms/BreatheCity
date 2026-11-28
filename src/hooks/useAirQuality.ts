@@ -14,6 +14,9 @@ export interface ToastItem {
   tone: 'info' | 'success' | 'warning' | 'error';
 }
 
+/**
+ * Manages active location state, air-quality fetches, GPS detection, and UI toast notifications.
+ */
 export function useAirQuality() {
   const [location, setLocation] = useState<LocationInfo>(() => loadSelectedLocation());
   const [data, setData] = useState<NormalizedAirQualityData | null>(null);
@@ -58,6 +61,7 @@ export function useAirQuality() {
 
   const fetchFor = useCallback(
     async (target: LocationInfo, bypassCache = false) => {
+      // Monotonic sequence token prevents slower responses from overwriting a newer city selection
       const seq = ++requestSeqRef.current;
 
       if (bypassCache) {
@@ -71,6 +75,7 @@ export function useAirQuality() {
 
       try {
         const result = await airQualityService.getAirQuality(target, { bypassCache });
+        // Drop stale resolution if another location fetch started while in flight
         if (seq !== requestSeqRef.current) return;
         setData(result);
         if (bypassCache) {
@@ -84,6 +89,7 @@ export function useAirQuality() {
           pushToast(msg, 'error');
         }
       } finally {
+        // Only the latest request may clear loading/refreshing flags
         if (seq === requestSeqRef.current) {
           setLoading(false);
           setRefreshing(false);

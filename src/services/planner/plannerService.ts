@@ -143,6 +143,11 @@ const OUTCOME_RANK: Record<string, number> = {
   POSTPONE: 4,
 };
 
+/**
+ * Evaluates every hourly point in a contiguous activity window using worst-hour multi-pollutant
+ * risk rather than block averages, appends any non-driving elevated pollutant spikes observed in
+ * sibling hours, and flags incomplete coverage when matched hours fall short of `expectedHoursCount`.
+ */
 function evaluateContiguousBlock(
   matched: HourlyAirQualityPoint[],
   expectedHoursCount: number,
@@ -362,6 +367,12 @@ export function evaluatePlannedActivity(
   };
 }
 
+/**
+ * Searches Today (offset 0), Tomorrow (1), and Day +2 (2) for a genuinely cleaner contiguous forecast
+ * window starting within practical daytime/evening hours (06:00–21:00 local).
+ * Rejects incomplete blocks, POSTPONE-tier blocks, and marginal improvements (<15 risk points without
+ * an outcome tier improvement) so suggestions do not recommend trivial or unsafe reschedules.
+ */
 function findCleanerForecastWindow(
   activity: PlannedActivity,
   futurePoints: HourlyAirQualityPoint[],
@@ -404,6 +415,7 @@ function findCleanerForecastWindow(
     const dayMap = grid.get(dateKey);
     if (!dayMap) continue;
 
+    // Limit recommendations to practical daytime/evening start hours (06:00–21:00)
     for (let hr = 6; hr <= 21; hr++) {
       // Skip the user's already-selected slot
       if (offset === activity.dayOffset && hr === activity.startHour) continue;

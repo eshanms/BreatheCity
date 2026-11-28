@@ -35,6 +35,7 @@ export const LandingEarthCanvas: React.FC<LandingEarthCanvasProps> = ({ classNam
   const reducedMotion = useReducedMotion();
   const [webglUnavailable, setWebglUnavailable] = useState(false);
 
+  // Initialize WebGL scene once per reducedMotion preference; renders a single static frame when reduced motion is active
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -275,6 +276,7 @@ export const LandingEarthCanvas: React.FC<LandingEarthCanvasProps> = ({ classNam
     }
 
     return () => {
+      // Cancel RAF, detach window/canvas listeners, and dispose textures, PMREM, geometries, materials, and renderer to prevent WebGL context leaks
       cancelAnimationFrame(rafId);
       domElem.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);

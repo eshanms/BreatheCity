@@ -157,6 +157,8 @@ export function coToRiskScore(coMgM3: number): number {
 /**
  * Normalizes fallback AQI index values onto the unified internal 0–500 risk scale
  * only when all direct pollutant concentrations are unavailable.
+ * Aligns IN_NAQI 100 -> 135 (CAUTION ceiling) and 200 -> 215 (POSTPONE threshold), and scales
+ * EU_EAQI bands (0–100+) onto matching severity tiers so decision cutoffs stay consistent.
  */
 function normalizeFallbackAqiToRisk(aqi: number, standard: AqiStandard): number {
   if (standard === 'EU_EAQI') {
@@ -237,10 +239,16 @@ function toUnifiedRiskScore(input: DecisionInput): UnifiedRiskResult {
 }
 
 /**
- * Pure deterministic decision engine.
- * Evaluates activity risk from multi-pollutant levels, sensitivity, intensity, duration, and weather.
- * Never treats AQI as a guarantee of safety, remains independent of display AQI standard,
- * and applies a conservative product heuristic to 1-hour concentrations.
+ * Pure deterministic decision engine for outdoor activity clearance.
+ *
+ * Scoring & safety invariants:
+ * - Evaluates `baseScore` from the single highest-risk pollutant across PM2.5, PM10, O3, NO2, SO2, and CO
+ *   so clean PM2.5 cannot hide toxic dust/gas spikes and correlated pollutants are not double-counted.
+ * - Independent of UI display AQI standard (`aqiStandard`) whenever direct concentrations exist.
+ * - Non-pollutant modifiers (sensitivity, intensity, duration, calm wind, worsening trend) are strictly
+ *   non-negative (`>= 0`) so favorable choices can never discount acute ambient pollutant danger.
+ * - Maps `effectiveScore` to outcomes: <=75 GO, <=135 CAUTION, <=215 MODIFY, >215 POSTPONE; missing all
+ *   readings yields a conservative CAUTION fallback.
  */
 export function evaluateActivityDecision(input: DecisionInput): DecisionResult {
   const { baseScore, drivingPollutant, pollutantScores } = toUnifiedRiskScore(input);
@@ -273,7 +281,7 @@ export function evaluateActivityDecision(input: DecisionInput): DecisionResult {
   const reasons: string[] = [];
   const adjustments: string[] = [];
 
-  // Calculate non-pollutant exposure modifiers (no double-counting of pollutant severity)
+  // Additive exposure modifiers are strictly >= 0 so low effort/duration never masks hazardous air
   let modifier = 0;
 
   if (input.sensitivity === 'sensitive') {
@@ -377,6 +385,7 @@ export function evaluateActivityDecision(input: DecisionInput): DecisionResult {
     }
   }
 
+  // Only penalize low wind when baseline pollution is already elevated (>80) so clean calm air stays GO
   if (wind !== null && wind < 5 && baseScore > 80) {
     modifier += 10;
     reasons.push(`Calm wind (${wind.toFixed(0)} km/h) slows pollutant dispersion.`);

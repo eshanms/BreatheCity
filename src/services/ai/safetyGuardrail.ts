@@ -93,10 +93,12 @@ function splitSymptomClauses(text: string): string[] {
 
 function isMatchNegated(clause: string, matchIndex: number): boolean {
   const rawPrefix = clause.slice(0, matchIndex);
+  // Scope negation to the local subject-predicate segment so a negated symptom ("no cough and my chest hurts") cannot mask a subsequent positive symptom
   const segments = rawPrefix.split(
     /\b(?:and|while|when|then)\s+(?=(?:i|i'm|im|i've|ive|my|we|our|he|she|they|someone|somebody|a|the|there)\b)/i
   );
   const localPrefix = segments[segments.length - 1] ?? rawPrefix;
+  // Uncertainty ("I'm not sure if this is asthma") must never be treated as symptom absence
   if (UNCERTAINTY_NOT_RE.test(localPrefix)) {
     return false;
   }
@@ -104,6 +106,7 @@ function isMatchNegated(clause: string, matchIndex: number): boolean {
 }
 
 function isClauseHistoricalOnly(clause: string, matchIndex: number): boolean {
+  // Any active time marker ("right now", "today", "still") overrides past-history phrasing
   if (ACTIVE_TIME_MARKER_RE.test(clause)) {
     return false;
   }
@@ -115,6 +118,7 @@ function isClausePurelyEducational(clause: string): boolean {
   if (!EDUCATIONAL_CLAUSE_RE.test(clause)) {
     return false;
   }
+  // Active time markers indicate a live situation even when phrased as a question
   if (ACTIVE_TIME_MARKER_RE.test(clause)) {
     return false;
   }
@@ -230,6 +234,7 @@ export function assessConversationSymptomSafety(
     return current;
   }
 
+  // Explicit resolution clears inherited conversation state only when the current turn reports no active symptoms
   if (current.severity === 'none' && hasExplicitSymptomResolution(rawQuestion)) {
     return {
       severity: 'none',
@@ -246,6 +251,7 @@ export function assessConversationSymptomSafety(
     const turnAssessment = assessSymptomSafety(turn.content);
     const turnResolved = hasExplicitSymptomResolution(turn.content);
 
+    // Positive urgent symptoms in a turn always elevate inherited severity before any resolution logic applies
     if (turnAssessment.severity === 'urgent_emergency') {
       inheritedSeverity = 'urgent_emergency';
       inheritedCategories = turnAssessment.matchedCategories;
@@ -413,6 +419,7 @@ const REQUIRED_STOP_EXPOSURE_ACTION_RE =
 const REQUIRED_CLINICIAN_GUIDANCE_ACTION_RE =
   /\b(?:(?:consult|see|contact|visit|speak\s+(?:to|with)|talk\s+(?:to|with)|check\s+with|reach\s+out\s+to|call|seek)\s+(?:an?\s+|your\s+)?(?:appropriate\s+)?(?:clinician|doctor|physician|healthcare\s+(?:provider|professional)|medical\s+(?:professional|attention|care|evaluation|help)|urgent\s+care|emergency\s+services?)|medical\s+(?:evaluation|attention|care))\b/i;
 
+// Collect text across canonical, legacy alias, and unexpected keys so unsafe advice cannot bypass checks via extra fields
 function extractAllPayloadText(
   payload: AdvisorPayload & { summary?: unknown; recommendedAction?: unknown; bestTimeNote?: unknown }
 ): string {

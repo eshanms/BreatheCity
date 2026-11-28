@@ -46,7 +46,7 @@ export default function App() {
   const [activity, setActivity] = useState<ActivityType>('walking');
   const [sensitivity, setSensitivity] = useState<SensitivityGroup>('general');
 
-  // Sync preferred default standard when location switches between India and global
+  // Keep selected display standard aligned with location/data changes (re-syncs to primaryAqi.standard when data updates)
   useEffect(() => {
     if (data) {
       setSelectedStandard(data.primaryAqi.standard);
@@ -105,6 +105,7 @@ export default function App() {
       });
     }
 
+    // Anchor sparse-pollutant fallback on US_AQI so changing display standard tabs never alters activity risk verdicts
     const decisionBaseIndex =
       data.availableIndices.US_AQI.value !== null
         ? data.availableIndices.US_AQI

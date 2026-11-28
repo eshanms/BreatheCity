@@ -72,12 +72,21 @@ const CPCB_BREAKPOINTS: Record<PollutantId, Breakpoint[]> = {
   ],
 };
 
+/**
+ * Computes an individual pollutant's Indian CPCB NAQI sub-index (0–500).
+ * Concentrations are rounded to official CPCB table precision (1 decimal for CO,
+ * integer for all others) so values do not fall into discrete gaps between brackets
+ * (e.g. 30 vs 31 µg/m³), and concentrations above the upper breakpoint clamp at 500.
+ *
+ * @returns Sub-index integer (0–500), or null for null/non-finite/negative inputs.
+ */
 export function computeCpcbSubIndex(pollutant: PollutantId, concentration: number | null): number | null {
   if (concentration === null || !Number.isFinite(concentration) || concentration < 0) {
     return null;
   }
 
   const table = CPCB_BREAKPOINTS[pollutant];
+  // Match CPCB bracket precision so fractional readings never slip between integer breakpoints
   const rounded = pollutant === 'co' ? Math.round(concentration * 10) / 10 : Math.round(concentration);
 
   for (const bp of table) {

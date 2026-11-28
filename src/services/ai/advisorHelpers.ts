@@ -16,6 +16,11 @@ export function sanitizeScalar(val: unknown): string | number | boolean | null {
   return null;
 }
 
+/**
+ * Bounds and sanitizes client-supplied EnvironmentalContext before embedding into the Gemini prompt
+ * (max depth 3, 20 keys/object, 12 items/array, alphanumeric keys, 300-char scalar strings)
+ * to prevent oversized payloads and prompt-delimiter pollution.
+ */
 export function sanitizeEnvironmentalContext(raw: Record<string, unknown>): Record<string, unknown> {
   const cleanObject = (obj: unknown, depth = 0): unknown => {
     if (depth > 3) return null;
@@ -37,6 +42,11 @@ export function sanitizeEnvironmentalContext(raw: Record<string, unknown>): Reco
   return (cleanObject(raw, 0) as Record<string, unknown>) ?? {};
 }
 
+/**
+ * Parses model JSON output into an AdvisorPayload after stripping markdown code fences.
+ * Supports legacy alias keys (summary, bestTimeNote, recommendedAction) and rejects payloads
+ * missing a non-empty `recommendation`.
+ */
 export function parseAdvisorJson(rawText: string): AdvisorPayload | null {
   const cleaned = rawText
     .replace(/^```json\s*/i, '')
@@ -94,6 +104,10 @@ export function parseAdvisorJson(rawText: string): AdvisorPayload | null {
   }
 }
 
+/**
+ * Maps Gemini SDK / HTTP errors to user-safe messages, HTTP statuses, and retryability flags.
+ * Redacts any leaked `AIza...` key fragments from `internalDetail` before logging.
+ */
 export function classifyGeminiError(err: unknown): {
   retryable: boolean;
   httpStatus: number;

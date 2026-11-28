@@ -93,6 +93,11 @@ const advisorRateLimiter = new InMemoryRateLimiter({
   maxBuckets: 2000,
 });
 
+/**
+ * Executes a single bounded Gemini generation call with strict schema output.
+ * Races SDK generation against an attempt timeout and client disconnect signal so
+ * stalled upstream requests fail cleanly without leaking timers or listeners.
+ */
 async function callGeminiOnce(
   ai: GoogleGenAI,
   modelName: string,
@@ -117,6 +122,7 @@ async function callGeminiOnce(
   const onClientAbort = () => attemptController.abort();
   clientSignal?.addEventListener('abort', onClientAbort, { once: true });
 
+  // Cap reasoning depth so structured JSON generation completes within the 7.5s per-attempt budget
   const thinkingLevel = modelName.includes('lite') ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW;
   try {
     const responsePromise = ai.models.generateContent({
@@ -164,6 +170,7 @@ async function callGeminiOnce(
     }
     return { ok: true, data: parsed };
   } catch (err) {
+    // Disambiguate client disconnect (non-retryable 499) from server-enforced attempt timeout
     if (clientSignal?.aborted && !timedOut) {
       return {
         ok: false,
@@ -186,6 +193,7 @@ async function callGeminiOnce(
       internalDetail: classified.internalDetail,
     };
   } finally {
+    // Release timer and abort listener on every exit path to avoid leaks across requests
     if (timeoutId) clearTimeout(timeoutId);
     clientSignal?.removeEventListener('abort', onClientAbort);
   }
