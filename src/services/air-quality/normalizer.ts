@@ -217,6 +217,16 @@ function averageValid(values: Array<number | null>): number | null {
   return Math.round((sum / valid.length) * 10) / 10;
 }
 
+const POLLUTANT_IDS: readonly PollutantId[] = [
+  'pm2_5',
+  'pm10',
+  'no2',
+  'o3',
+  'so2',
+  'co',
+  'nh3',
+];
+
 const POLLUTANT_META: Record<PollutantId, { label: string; formula: string; unit: 'µg/m³' | 'mg/m³'; period: string }> = {
   pm2_5: { label: 'Fine Particulate Matter', formula: 'PM2.5', unit: 'µg/m³', period: 'Modeled 1-hour' },
   pm10: { label: 'Coarse Particulate Matter', formula: 'PM10', unit: 'µg/m³', period: 'Modeled 1-hour' },
@@ -227,7 +237,11 @@ const POLLUTANT_META: Record<PollutantId, { label: string; formula: string; unit
   nh3: { label: 'Ammonia', formula: 'NH3', unit: 'µg/m³', period: 'Station-only' },
 };
 
-const US_SUBINDEX_FIELDS: Partial<Record<PollutantId, keyof NonNullable<OpenMeteoAirQualityRaw['current']>>> = {
+type SubIndexFieldKey =
+  & keyof NonNullable<OpenMeteoAirQualityRaw['current']>
+  & keyof NonNullable<OpenMeteoAirQualityRaw['hourly']>;
+
+const US_SUBINDEX_FIELDS: Partial<Record<PollutantId, SubIndexFieldKey>> = {
   pm2_5: 'us_aqi_pm2_5',
   pm10: 'us_aqi_pm10',
   no2: 'us_aqi_nitrogen_dioxide',
@@ -236,13 +250,27 @@ const US_SUBINDEX_FIELDS: Partial<Record<PollutantId, keyof NonNullable<OpenMete
   co: 'us_aqi_carbon_monoxide',
 };
 
-const EU_SUBINDEX_FIELDS: Partial<Record<PollutantId, keyof NonNullable<OpenMeteoAirQualityRaw['current']>>> = {
+const EU_SUBINDEX_FIELDS: Partial<Record<PollutantId, SubIndexFieldKey>> = {
   pm2_5: 'european_aqi_pm2_5',
   pm10: 'european_aqi_pm10',
   no2: 'european_aqi_nitrogen_dioxide',
   o3: 'european_aqi_ozone',
   so2: 'european_aqi_sulphur_dioxide',
 };
+
+interface WeatherHourlySlot {
+  temp: number | null;
+  hum: number | null;
+  wind: number | null;
+}
+
+/**
+ * Open-Meteo reports carbon_monoxide in µg/m³; CPCB/display standards use mg/m³ (1 mg/m³ = 1000 µg/m³).
+ */
+function convertCoUgToMg(rawCoUg: unknown): number | null {
+  const coUg = finiteOrNull(rawCoUg);
+  return coUg !== null ? Math.round((coUg / 1000) * 100) / 100 : null;
+}
 
 /**
  * Extracts upstream Open-Meteo per-pollutant sub-indices and dominant contributor for US/EU AQI.
@@ -251,7 +279,7 @@ const EU_SUBINDEX_FIELDS: Partial<Record<PollutantId, keyof NonNullable<OpenMete
  */
 function extractOpenMeteoSubIndices(
   aq: OpenMeteoAirQualityRaw,
-  fieldMap: Partial<Record<PollutantId, keyof NonNullable<OpenMeteoAirQualityRaw['current']>>>,
+  fieldMap: Partial<Record<PollutantId, SubIndexFieldKey>>,
   overallAqi: number | null
 ): {
   dominantPollutant: PollutantId | null;
@@ -262,7 +290,8 @@ function extractOpenMeteoSubIndices(
     return { dominantPollutant: null, dominantPollutantLabel: null, subIndices: {} };
   }
 
-  const times = Array.isArray(aq.hourly?.time) ? aq.hourly!.time! : [];
+  const hourlyTime = aq.hourly?.time;
+  const times = Array.isArray(hourlyTime) ? hourlyTime : [];
   const currentIdx =
     aq.current?.time && times.length > 0 ? times.indexOf(aq.current.time) : -1;
 
@@ -270,11 +299,11 @@ function extractOpenMeteoSubIndices(
   let maxSub = -1;
   let dominant: PollutantId | null = null;
 
-  for (const id of Object.keys(fieldMap) as PollutantId[]) {
+  for (const id of POLLUTANT_IDS) {
     const field = fieldMap[id];
     if (!field) continue;
     const fromCurrent = finiteOrNull(aq.current?.[field]);
-    const hourlySeries = aq.hourly?.[field as keyof NonNullable<OpenMeteoAirQualityRaw['hourly']>];
+    const hourlySeries = aq.hourly?.[field];
     const fromHourly =
       currentIdx >= 0 && Array.isArray(hourlySeries)
         ? finiteOrNull(hourlySeries[currentIdx])
@@ -296,54 +325,29 @@ function extractOpenMeteoSubIndices(
   };
 }
 
-/**
- * Validates and normalizes raw Open-Meteo CAMS air-quality and weather payloads into the app's
- * unified telemetry model.
- *
- * Key invariants:
- * - Converts Open-Meteo carbon monoxide from µg/m³ to mg/m³ for CPCB alignment (NH3 stays null as unsupported).
- * - Marks hourly points within the trailing 30-minute boundary as `isFuture` so the current hour remains plannable.
- * - Estimates modeled Indian NAQI only when trailing history meets minimum coverage (>=18h of 24h, >=6h of 8h);
- *   otherwise Indian locations cleanly fall back to modeled `US_AQI` as `primaryAqi`.
- * - Missing weather data degrades to null fields without failing air-quality normalization.
- *
- * @throws {AirQualityDataError} With code 'MALFORMED_RESPONSE' if `aqRaw` is not an object or lacks both `current` and `hourly`.
- */
-export function normalizeOpenMeteoData(
-  aqRaw: unknown,
-  weatherRaw: unknown | null,
-  location: LocationInfo,
-  nowMs: number = Date.now()
-): NormalizedAirQualityData {
-  if (!aqRaw || typeof aqRaw !== 'object') {
-    throw new AirQualityDataError('Invalid air quality API payload received.', 'MALFORMED_RESPONSE');
-  }
-
-  const aq = aqRaw as OpenMeteoAirQualityRaw;
-  if (!aq.current && !aq.hourly) {
-    throw new AirQualityDataError('Air quality response is missing both current and hourly data.', 'MALFORMED_RESPONSE');
-  }
-
-  const currentTimeLocal = aq.current?.time ?? null;
-  const timestampIso = toUtcIsoFromLocal(currentTimeLocal ?? undefined, aq.utc_offset_seconds);
-  const { ageMinutes, freshness } = evaluateFreshness(timestampIso, nowMs);
-
-  // Open-Meteo carbon_monoxide is in µg/m³; CPCB/display standard uses mg/m³ (1 mg/m³ = 1000 µg/m³)
-  const coUg = finiteOrNull(aq.current?.carbon_monoxide);
-  const coMg = coUg !== null ? Math.round((coUg / 1000) * 100) / 100 : null;
-
-  const currentValues: Record<PollutantId, number | null> = {
-    pm2_5: finiteOrNull(aq.current?.pm2_5),
-    pm10: finiteOrNull(aq.current?.pm10),
-    no2: finiteOrNull(aq.current?.nitrogen_dioxide),
-    o3: finiteOrNull(aq.current?.ozone),
-    co: coMg,
-    so2: finiteOrNull(aq.current?.sulphur_dioxide),
+function parseCurrentPollutants(
+  current: OpenMeteoAirQualityRaw['current']
+): Record<PollutantId, number | null> {
+  return {
+    pm2_5: finiteOrNull(current?.pm2_5),
+    pm10: finiteOrNull(current?.pm10),
+    no2: finiteOrNull(current?.nitrogen_dioxide),
+    o3: finiteOrNull(current?.ozone),
+    co: convertCoUgToMg(current?.carbon_monoxide),
+    so2: finiteOrNull(current?.sulphur_dioxide),
     nh3: null, // Not provided by Open-Meteo global air quality model
   };
+}
 
-  // Weather normalization
-  const wx = (weatherRaw && typeof weatherRaw === 'object' ? weatherRaw : null) as OpenMeteoWeatherRaw | null;
+function normalizeWeatherContext(weatherRaw: unknown | null): {
+  weather: WeatherConditions;
+  hourlyMap: Map<string, WeatherHourlySlot>;
+} {
+  const wx =
+    weatherRaw && typeof weatherRaw === 'object'
+      ? (weatherRaw as OpenMeteoWeatherRaw)
+      : null;
+
   const windDeg = finiteOrNull(wx?.current?.wind_direction_10m);
   const weather: WeatherConditions = {
     temperatureC: finiteOrNull(wx?.current?.temperature_2m),
@@ -354,21 +358,30 @@ export function normalizeOpenMeteoData(
     timestamp: wx?.current?.time ?? null,
   };
 
-  // Build weather lookup by local time string
-  const wxHourlyMap = new Map<string, { temp: number | null; hum: number | null; wind: number | null }>();
-  if (wx?.hourly?.time && Array.isArray(wx.hourly.time)) {
-    for (let i = 0; i < wx.hourly.time.length; i++) {
-      wxHourlyMap.set(wx.hourly.time[i], {
-        temp: finiteOrNull(wx.hourly.temperature_2m?.[i]),
-        hum: finiteOrNull(wx.hourly.relative_humidity_2m?.[i]),
-        wind: finiteOrNull(wx.hourly.wind_speed_10m?.[i]),
+  const hourlyMap = new Map<string, WeatherHourlySlot>();
+  const wxTimes = wx?.hourly?.time;
+  if (Array.isArray(wxTimes)) {
+    for (let i = 0; i < wxTimes.length; i++) {
+      hourlyMap.set(wxTimes[i], {
+        temp: finiteOrNull(wx?.hourly?.temperature_2m?.[i]),
+        hum: finiteOrNull(wx?.hourly?.relative_humidity_2m?.[i]),
+        wind: finiteOrNull(wx?.hourly?.wind_speed_10m?.[i]),
       });
     }
   }
 
-  // Hourly series normalization
+  return { weather, hourlyMap };
+}
+
+function normalizeHourlyPoints(
+  aq: OpenMeteoAirQualityRaw,
+  wxHourlyMap: Map<string, WeatherHourlySlot>,
+  nowMs: number
+): HourlyAirQualityPoint[] {
   const hourly: HourlyAirQualityPoint[] = [];
-  const times = Array.isArray(aq.hourly?.time) ? aq.hourly!.time! : [];
+  const hourlyTime = aq.hourly?.time;
+  const times = Array.isArray(hourlyTime) ? hourlyTime : [];
+
   for (let i = 0; i < times.length; i++) {
     const t = times[i];
     if (typeof t !== 'string') continue;
@@ -376,7 +389,6 @@ export function normalizeOpenMeteoData(
     const pointMs = utcIso ? Date.parse(utcIso) : NaN;
     const isFuture = Number.isFinite(pointMs) ? pointMs >= nowMs - 30 * 60 * 1000 : false;
     const wxPoint = wxHourlyMap.get(t);
-    const hCoUg = finiteOrNull(aq.hourly?.carbon_monoxide?.[i]);
 
     hourly.push({
       time: t,
@@ -389,7 +401,7 @@ export function normalizeOpenMeteoData(
       pm10: finiteOrNull(aq.hourly?.pm10?.[i]),
       no2: finiteOrNull(aq.hourly?.nitrogen_dioxide?.[i]),
       o3: finiteOrNull(aq.hourly?.ozone?.[i]),
-      co: hCoUg !== null ? Math.round((hCoUg / 1000) * 100) / 100 : null,
+      co: convertCoUgToMg(aq.hourly?.carbon_monoxide?.[i]),
       so2: finiteOrNull(aq.hourly?.sulphur_dioxide?.[i]),
       temperatureC: wxPoint?.temp ?? null,
       humidityPercent: wxPoint?.hum ?? null,
@@ -397,13 +409,29 @@ export function normalizeOpenMeteoData(
     });
   }
 
+  return hourly;
+}
+
+function buildNormalizedIndices(
+  aq: OpenMeteoAirQualityRaw,
+  hourly: HourlyAirQualityPoint[],
+  isIndia: boolean
+): {
+  primaryAqi: AqiIndexValue;
+  availableIndices: NormalizedAirQualityData['availableIndices'];
+  pm25Rolling24hAvg: number | null;
+  pm10Rolling24hAvg: number | null;
+  usAqiVal: number | null;
+} {
   // Compute trailing 24-hour & 8-hour modeled averages if past_days=1 history is included
   const pastPoints = hourly.filter((p) => !p.isFuture);
   const trailing24 = pastPoints.slice(-24);
   const trailing8 = pastPoints.slice(-8);
 
-  const pm25Rolling24hAvg = trailing24.length >= 18 ? averageValid(trailing24.map((p) => p.pm2_5)) : null;
-  const pm10Rolling24hAvg = trailing24.length >= 18 ? averageValid(trailing24.map((p) => p.pm10)) : null;
+  const pm25Rolling24hAvg =
+    trailing24.length >= 18 ? averageValid(trailing24.map((p) => p.pm2_5)) : null;
+  const pm10Rolling24hAvg =
+    trailing24.length >= 18 ? averageValid(trailing24.map((p) => p.pm10)) : null;
 
   const hasEnoughRollingHistory = trailing24.length >= 18 && trailing8.length >= 6;
   const naqiCalc = calculateIndianNAQI({
@@ -437,9 +465,10 @@ export function normalizeOpenMeteoData(
     category: getIndianNaqiCategory(naqiCalc.aqi),
     dataType: 'modeled',
     isOfficialStationCalculation: false,
-    note: naqiCalc.aqi !== null
-      ? 'Estimated from trailing 24h/8h modeled concentrations using CPCB breakpoints. Not a live CPCB ground monitoring station reading.'
-      : naqiCalc.reason,
+    note:
+      naqiCalc.aqi !== null
+        ? 'Estimated from trailing 24h/8h modeled concentrations using CPCB breakpoints. Not a live CPCB ground monitoring station reading.'
+        : naqiCalc.reason,
     dominantPollutant: inDominantId,
     dominantPollutantLabel: inDominantId ? POLLUTANT_META[inDominantId].formula : null,
     subIndices: naqiCalc.aqi !== null ? naqiCalc.subIndices : {},
@@ -474,26 +503,92 @@ export function normalizeOpenMeteoData(
   // For Indian locations with valid 24h/8h modeled rolling history, show the clearly labeled
   // Indian NAQI (24h Modeled Estimate) as primary if valid, otherwise fall back to US EPA AQI.
   const primaryAqi: AqiIndexValue =
-    location.isIndia && inNaqiIndex.value !== null ? inNaqiIndex : usAqiIndex;
+    isIndia && inNaqiIndex.value !== null ? inNaqiIndex : usAqiIndex;
 
-  // Build pollutant readings (1-hour modeled concentrations with indicative CPCB reference bands)
-  const pollutants = {} as Record<PollutantId, PollutantReading>;
+  return {
+    primaryAqi,
+    availableIndices: {
+      IN_NAQI: inNaqiIndex,
+      US_AQI: usAqiIndex,
+      EU_EAQI: euAqiIndex,
+    },
+    pm25Rolling24hAvg,
+    pm10Rolling24hAvg,
+    usAqiVal,
+  };
+}
 
-  for (const id of Object.keys(POLLUTANT_META) as PollutantId[]) {
-    const meta = POLLUTANT_META[id];
-    const val = currentValues[id];
-    const sub = computeCpcbSubIndex(id, val);
-    pollutants[id] = {
-      id,
-      label: meta.label,
-      formula: meta.formula,
-      value: val,
-      unit: meta.unit,
-      averagingPeriod: meta.period,
-      subIndexNAQI: sub,
-      statusNote: describePollutantLevel(id, val),
-    };
+function createPollutantReading(id: PollutantId, value: number | null): PollutantReading {
+  const meta = POLLUTANT_META[id];
+  return {
+    id,
+    label: meta.label,
+    formula: meta.formula,
+    value,
+    unit: meta.unit,
+    averagingPeriod: meta.period,
+    subIndexNAQI: computeCpcbSubIndex(id, value),
+    statusNote: describePollutantLevel(id, value),
+  };
+}
+
+function buildPollutantReadings(
+  currentValues: Record<PollutantId, number | null>
+): Record<PollutantId, PollutantReading> {
+  return {
+    pm2_5: createPollutantReading('pm2_5', currentValues.pm2_5),
+    pm10: createPollutantReading('pm10', currentValues.pm10),
+    no2: createPollutantReading('no2', currentValues.no2),
+    o3: createPollutantReading('o3', currentValues.o3),
+    co: createPollutantReading('co', currentValues.co),
+    so2: createPollutantReading('so2', currentValues.so2),
+    nh3: createPollutantReading('nh3', currentValues.nh3),
+  };
+}
+
+/**
+ * Validates and normalizes raw Open-Meteo CAMS air-quality and weather payloads into the app's
+ * unified telemetry model.
+ *
+ * Key invariants:
+ * - Converts Open-Meteo carbon monoxide from µg/m³ to mg/m³ for CPCB alignment (NH3 stays null as unsupported).
+ * - Marks hourly points within the trailing 30-minute boundary as `isFuture` so the current hour remains plannable.
+ * - Estimates modeled Indian NAQI only when trailing history meets minimum coverage (>=18h of 24h, >=6h of 8h);
+ *   otherwise Indian locations cleanly fall back to modeled `US_AQI` as `primaryAqi`.
+ * - Missing weather data degrades to null fields without failing air-quality normalization.
+ *
+ * @throws {AirQualityDataError} With code 'MALFORMED_RESPONSE' if `aqRaw` is not an object or lacks both `current` and `hourly`.
+ */
+export function normalizeOpenMeteoData(
+  aqRaw: unknown,
+  weatherRaw: unknown | null,
+  location: LocationInfo,
+  nowMs: number = Date.now()
+): NormalizedAirQualityData {
+  if (!aqRaw || typeof aqRaw !== 'object') {
+    throw new AirQualityDataError('Invalid air quality API payload received.', 'MALFORMED_RESPONSE');
   }
+
+  const aq = aqRaw as OpenMeteoAirQualityRaw;
+  if (!aq.current && !aq.hourly) {
+    throw new AirQualityDataError('Air quality response is missing both current and hourly data.', 'MALFORMED_RESPONSE');
+  }
+
+  const timestampIso = toUtcIsoFromLocal(aq.current?.time, aq.utc_offset_seconds);
+  const { ageMinutes, freshness } = evaluateFreshness(timestampIso, nowMs);
+  const currentValues = parseCurrentPollutants(aq.current);
+  const { weather, hourlyMap } = normalizeWeatherContext(weatherRaw);
+  const hourly = normalizeHourlyPoints(aq, hourlyMap, nowMs);
+
+  const {
+    primaryAqi,
+    availableIndices,
+    pm25Rolling24hAvg,
+    pm10Rolling24hAvg,
+    usAqiVal,
+  } = buildNormalizedIndices(aq, hourly, location.isIndia);
+
+  const pollutants = buildPollutantReadings(currentValues);
 
   // Dominant pollutant always matches primaryAqi's own standard (never fabricated from CPCB for US/EU)
   const dominantId: PollutantId | null = primaryAqi.dominantPollutant ?? null;
@@ -520,11 +615,7 @@ export function normalizeOpenMeteoData(
         'Regional atmospheric model grid (~10–40 km resolution). Represents modeled ambient conditions rather than a street-level CPCB monitoring station.',
     },
     primaryAqi,
-    availableIndices: {
-      IN_NAQI: inNaqiIndex,
-      US_AQI: usAqiIndex,
-      EU_EAQI: euAqiIndex,
-    },
+    availableIndices,
     dominantPollutant: dominantId,
     dominantPollutantLabel: dominantId ? POLLUTANT_META[dominantId].formula : null,
     pollutants,
@@ -562,16 +653,15 @@ function computeTrendSummary(upcoming24: HourlyAirQualityPoint[], currentUsAqi: 
   }
 
   let direction: TrendSummary['direction'] = 'steady';
-  if (deltaNext6h !== null) {
-    if (deltaNext6h <= -10) direction = 'improving';
-    else if (deltaNext6h >= 10) direction = 'worsening';
-  }
-
   let summaryText = `Air quality is projected to stay relatively steady over the next 6 hours (US AQI near ${target6h.usAqi}).`;
-  if (direction === 'improving') {
-    summaryText = `Conditions are projected to improve over the next 6 hours (US AQI dropping by ${Math.abs(deltaNext6h!)} points), with cleaner air around ${best.hourLabel}.`;
-  } else if (direction === 'worsening') {
-    summaryText = `Pollution is projected to build over the next 6 hours (US AQI rising by ${deltaNext6h} points), peaking near ${peak.hourLabel}.`;
+  if (deltaNext6h !== null) {
+    if (deltaNext6h <= -10) {
+      direction = 'improving';
+      summaryText = `Conditions are projected to improve over the next 6 hours (US AQI dropping by ${Math.abs(deltaNext6h)} points), with cleaner air around ${best.hourLabel}.`;
+    } else if (deltaNext6h >= 10) {
+      direction = 'worsening';
+      summaryText = `Pollution is projected to build over the next 6 hours (US AQI rising by ${deltaNext6h} points), peaking near ${peak.hourLabel}.`;
+    }
   }
 
   return {

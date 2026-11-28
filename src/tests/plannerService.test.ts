@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import type { HourlyAirQualityPoint, NormalizedAirQualityData } from '../types/airQuality.ts';
 import { DEFAULT_LOCATION } from '../services/location/cities.ts';
 import {
+  buildDailyWindowCards,
+  buildPlannerHourlyStrip,
   evaluatePlannedActivity,
+  findCleanestPlannerSlotHour,
   getRemainingFutureHoursForDate,
   resolvePlannerDateKeys,
 } from '../services/planner/plannerService.ts';
@@ -540,4 +543,93 @@ test('planner evaluation uses forecast wording instead of current 1-hour ambient
   assert.match(multiEval.decision.confidenceNote, /multi-hour regional atmospheric forecast/i);
   assert.match(multiEval.decision.reasons[0] ?? '', /^Forecast peak 1-hour ambient/i);
   assert.doesNotMatch(multiEval.decision.reasons[0] ?? '', /Current 1-hour/);
+});
+
+test('buildPlannerHourlyStrip and buildDailyWindowCards preserve Today past-hour status, late-night rollover, and risk-tier card summaries', () => {
+  // Partial day at ~14:00: 06:00..13:00 past, 14:00..22:00 future with varied risk levels
+  const specs = [
+    ...Array.from({ length: 8 }, (_, i) => ({
+      date: '2026-11-27',
+      hour: 6 + i,
+      isFuture: false,
+      usAqi: 180,
+      pm25: 90,
+    })),
+    // Midday remaining (14:00..17:00): moderate/caution band
+    ...Array.from({ length: 4 }, (_, i) => ({
+      date: '2026-11-27',
+      hour: 14 + i,
+      isFuture: true,
+      usAqi: 85,
+      pm25: 25,
+    })),
+    // Evening (18:00..21:00): hour 19 spikes high so evening card reflects worst-hour risk rather than average
+    { date: '2026-11-27', hour: 18, isFuture: true, usAqi: 30, pm25: 7 },
+    { date: '2026-11-27', hour: 19, isFuture: true, usAqi: 240, pm25: 190 },
+    { date: '2026-11-27', hour: 20, isFuture: true, usAqi: 32, pm25: 8 },
+    { date: '2026-11-27', hour: 21, isFuture: true, usAqi: 35, pm25: 8 },
+    // Late night (22:00): clean
+    { date: '2026-11-27', hour: 22, isFuture: true, usAqi: 28, pm25: 6 },
+  ];
+
+  const hourly = buildHourly(specs);
+  const strip = buildPlannerHourlyStrip({
+    hourly,
+    freshness: 'fresh',
+    targetDateKey: '2026-11-27',
+    dayOffset: 0,
+    activity: 'walking',
+    intensity: 'moderate',
+    durationMinutes: 45,
+    sensitivity: 'general',
+  });
+
+  assert.equal(strip.length, 18);
+  assert.equal(strip[0].hour, 5);
+  assert.equal(strip[0].isPast, true); // 05:00 < firstRemainingToday (14)
+  assert.equal(strip.find((s) => s.hour === 9)?.isPast, true);
+  assert.equal(strip.find((s) => s.hour === 14)?.isPast, false);
+  assert.equal(strip.find((s) => s.hour === 22)?.usAqi, 28);
+
+  const cards = buildDailyWindowCards(strip);
+  assert.equal(cards.length, 4);
+  assert.deepEqual(cards[0], {
+    id: 'morning',
+    timeRange: '06:00–09:00',
+    hours: [6, 7, 8, 9],
+    desc: 'Walking, mobility, low-intensity errands.',
+    avg: null,
+    barHex: '#94A3B8',
+    statusLabel: 'Passed',
+    title: 'Window passed',
+  });
+  // Evening card must catch the hour-19 spike (POSTPONE/Avoid outdoor)
+  assert.equal(cards[2].id, 'evening');
+  assert.equal(cards[2].statusLabel, 'Avoid outdoor');
+  assert.equal(cards[2].barHex, '#E11D48');
+  assert.equal(cards[3].id, 'night');
+  assert.equal(cards[3].statusLabel, 'Good fit');
+  assert.equal(cards[3].barHex, '#059669');
+
+  // Cleanest slot excludes passed hours & POSTPONE spike hour (19), picks hour 22 (US AQI 28)
+  assert.equal(findCleanestPlannerSlotHour(strip), 22);
+
+  // Late-night rollover with zero remaining Today future hours marks all Today slots past
+  const lateNightHourly = buildHourly([
+    { date: '2026-11-26', hour: 23, isFuture: false, usAqi: 120, pm25: 45 },
+    { date: '2026-11-27', hour: 7, isFuture: true, usAqi: 40, pm25: 10 },
+  ]);
+  const lateStrip = buildPlannerHourlyStrip({
+    hourly: lateNightHourly,
+    freshness: 'fresh',
+    targetDateKey: '2026-11-26',
+    dayOffset: 0,
+    activity: 'walking',
+    intensity: 'low',
+    durationMinutes: 30,
+    sensitivity: 'general',
+  });
+  assert.equal(lateStrip.every((s) => s.isPast), true);
+  const lateCards = buildDailyWindowCards(lateStrip);
+  assert.equal(lateCards.every((c) => c.statusLabel === 'Passed'), true);
 });

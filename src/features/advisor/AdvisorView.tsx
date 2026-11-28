@@ -11,20 +11,12 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { NormalizedAirQualityData } from '../../types/airQuality';
-import type {
-  AdvisorMessage,
-  AdvisorStructuredResponse,
-  EnvironmentalContext,
-} from '../../types/advisor';
+import type { AdvisorMessage } from '../../types/advisor';
 import type { ActivityType, DecisionResult, SensitivityGroup } from '../../types/decision';
 import { buildEnvironmentalContext } from '../../services/ai/contextBuilder';
 import { askAirQualityAdvisor } from '../../services/ai/advisorService';
+import { buildDegradedFallback } from '../../services/ai/advisorFallback';
 import { AdvisorSessionController } from '../../services/ai/advisorSession';
-import {
-  assessSymptomSafety,
-  buildEmergencyGuardrailResponse,
-  buildNonUrgentSymptomGuardrailResponse,
-} from '../../services/ai/safetyGuardrail';
 
 interface AdvisorViewProps {
   data: NormalizedAirQualityData;
@@ -40,54 +32,6 @@ const SUGGESTED_QUESTIONS: string[] = [
   'How can I reduce exposure on my commute?',
   'Explain PM2.5 like I’m new to this.',
 ];
-
-function buildDegradedFallback(
-  context: EnvironmentalContext,
-  decision: DecisionResult,
-  question?: string
-): AdvisorStructuredResponse {
-  if (question) {
-    const safety = assessSymptomSafety(question);
-    if (safety.severity === 'urgent_emergency') {
-      return buildEmergencyGuardrailResponse(context);
-    }
-    if (safety.severity === 'non_urgent_symptom') {
-      return buildNonUrgentSymptomGuardrailResponse(context, decision);
-    }
-  }
-
-  const aqiText =
-    context.airQuality.aqiValue !== null
-      ? `${context.airQuality.standardName} ${context.airQuality.aqiValue} (${context.airQuality.categoryLabel})`
-      : 'unavailable';
-
-  return {
-    recommendation: `${decision.outcome}: ${decision.recommendation}`,
-    why: `Current baseline in ${context.location.name} is ${aqiText}${
-      context.airQuality.dominantPollutantLabel
-        ? ` driven primarily by ${context.airQuality.dominantPollutantLabel}`
-        : ''
-    }. ${decision.reasons.join(' ')}`,
-    whatYouCanDo: decision.adjustments,
-    betterTiming:
-      context.forecast.bestWindowTime && context.forecast.bestWindowAqi !== null
-        ? `Cleanest upcoming modeled window is ${context.forecast.bestWindowTime} (US AQI ${context.forecast.bestWindowAqi}).`
-        : context.forecast.summaryText,
-    cautionFactors: [
-      context.weather.windSpeedKmh !== null
-        ? `Wind speed: ${context.weather.windSpeedKmh.toFixed(1)} km/h`
-        : 'Wind speed unavailable',
-      `Data origin: ${context.airQuality.dataType} (${context.airQuality.providerName})`,
-    ],
-    groundingNote: `Deterministic rule-based guidance grounded in ${context.airQuality.dataType} telemetry from ${context.airQuality.providerName}.`,
-    followUpQuestions: [
-      'Can I go running right now?',
-      'Is tomorrow better for outdoor activities?',
-    ],
-    isAiGenerated: false,
-    sourceType: 'deterministic-fallback',
-  };
-}
 
 export const AdvisorView: React.FC<AdvisorViewProps> = ({
   data,

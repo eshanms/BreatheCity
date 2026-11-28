@@ -1,5 +1,10 @@
 import type { HourlyAirQualityPoint, NormalizedAirQualityData } from '../../types/airQuality';
-import type { SensitivityGroup } from '../../types/decision';
+import type {
+  ActivityIntensity,
+  ActivityType,
+  DecisionResult,
+  SensitivityGroup,
+} from '../../types/decision';
 import type {
   ActivityEvaluation,
   BetterWindowSuggestion,
@@ -504,4 +509,237 @@ function findCleanerForecastWindow(
     projectedPm25: bestCandidate.avgPm25,
     outcome: bestCandidate.outcome,
   };
+}
+
+export interface PlannerHourlySlot {
+  hour: number;
+  label: string;
+  usAqi: number | null;
+  pm25: number | null;
+  riskScore: number | null;
+  outcome: DecisionResult['outcome'] | null;
+  isPast: boolean;
+}
+
+export interface PlannerWindowCard {
+  id: 'morning' | 'midday' | 'evening' | 'night';
+  timeRange: string;
+  hours: readonly number[];
+  desc: string;
+  avg: number | null;
+  barHex: string;
+  statusLabel: string;
+  title: string;
+}
+
+interface PlannerWindowBlockDef {
+  id: PlannerWindowCard['id'];
+  timeRange: string;
+  hours: readonly number[];
+  desc: string;
+}
+
+const PLANNER_WINDOW_BLOCKS: readonly PlannerWindowBlockDef[] = [
+  { id: 'morning', timeRange: '06:00–09:00', hours: [6, 7, 8, 9], desc: 'Walking, mobility, low-intensity errands.' },
+  { id: 'midday', timeRange: '12:00–17:00', hours: [12, 13, 14, 15, 16, 17], desc: 'Short outdoor tasks; watch ozone and traffic.' },
+  { id: 'evening', timeRange: '18:00–21:00', hours: [18, 19, 20, 21], desc: 'Longer walk or training if dispersion improves.' },
+  { id: 'night', timeRange: 'Late night', hours: [22], desc: 'Lower boundary mixing near traffic corridors.' },
+];
+
+interface WindowRiskAppearance {
+  barHex: string;
+  statusLabel: string;
+  title: string;
+}
+
+interface WindowRiskTier extends WindowRiskAppearance {
+  maxRisk: number;
+}
+
+const PLANNER_WINDOW_RISK_TIERS: readonly WindowRiskTier[] = [
+  { maxRisk: 75, barHex: '#059669', statusLabel: 'Good fit', title: 'Clean outdoor window' },
+  { maxRisk: 135, barHex: '#D97706', statusLabel: 'Use caution', title: 'Keep it light' },
+  { maxRisk: 215, barHex: '#EA580C', statusLabel: 'Limit effort', title: 'Reduce exposure' },
+  { maxRisk: Infinity, barHex: '#E11D48', statusLabel: 'Avoid outdoor', title: 'Move indoors' },
+];
+
+function resolvePlannerWindowAppearance(
+  peakRisk: number | null,
+  blockPassed: boolean
+): WindowRiskAppearance {
+  if (peakRisk === null) {
+    return {
+      barHex: '#94A3B8',
+      statusLabel: blockPassed ? 'Passed' : 'No feed',
+      title: blockPassed ? 'Window passed' : 'Forecast unavailable',
+    };
+  }
+
+  return (
+    PLANNER_WINDOW_RISK_TIERS.find((tier) => peakRisk <= tier.maxRisk) ??
+    PLANNER_WINDOW_RISK_TIERS[PLANNER_WINDOW_RISK_TIERS.length - 1]
+  );
+}
+
+/**
+ * Builds the 05:00–22:00 interactive planner strip for a target calendar day in a single O(n) pass
+ * over `hourly`, preserving first-match slot semantics and evaluating each upcoming hour against
+ * `hourly_forecast` risk scoring.
+ */
+export function buildPlannerHourlyStrip(params: {
+  hourly: HourlyAirQualityPoint[];
+  freshness: NormalizedAirQualityData['provenance']['freshness'];
+  targetDateKey: string | undefined;
+  dayOffset: PlannerDayOffset;
+  activity: ActivityType;
+  intensity: ActivityIntensity;
+  durationMinutes: number;
+  sensitivity: SensitivityGroup;
+}): PlannerHourlySlot[] {
+  const {
+    hourly,
+    freshness,
+    targetDateKey,
+    dayOffset,
+    activity,
+    intensity,
+    durationMinutes,
+    sensitivity,
+  } = params;
+
+  const remainingFutureToday =
+    dayOffset === 0 ? getRemainingFutureHoursForDate(hourly, targetDateKey) : [];
+  const firstRemainingToday = remainingFutureToday[0];
+
+  const futureByHour = new Map<number, HourlyAirQualityPoint>();
+  const anyByHour = new Map<number, HourlyAirQualityPoint>();
+
+  if (targetDateKey) {
+    for (const pt of hourly) {
+      if (getDateKeyFromIso(pt.time) !== targetDateKey) continue;
+      const hr = getHourFromIso(pt.time);
+      if (hr === null) continue;
+      if (!anyByHour.has(hr)) {
+        anyByHour.set(hr, pt);
+      }
+      if (pt.isFuture && !futureByHour.has(hr)) {
+        futureByHour.set(hr, pt);
+      }
+    }
+  }
+
+  const slots: PlannerHourlySlot[] = [];
+  for (let hr = 5; hr <= 22; hr++) {
+    const matchingFuture = futureByHour.get(hr);
+    const matchingAny = anyByHour.get(hr);
+    const isPast =
+      dayOffset === 0 &&
+      hourly.length > 0 &&
+      !matchingFuture &&
+      (Boolean(matchingAny && !matchingAny.isFuture) ||
+        firstRemainingToday === undefined ||
+        hr < firstRemainingToday);
+
+    const slotDecision = matchingFuture
+      ? evaluateActivityDecision({
+          aqiValue: matchingFuture.usAqi,
+          aqiStandard: 'US_AQI',
+          pm25: matchingFuture.pm2_5,
+          pm10: matchingFuture.pm10,
+          no2: matchingFuture.no2,
+          o3: matchingFuture.o3,
+          so2: matchingFuture.so2,
+          co: matchingFuture.co,
+          dominantPollutant: null,
+          freshness,
+          dataType: 'forecast',
+          evaluationContext: 'hourly_forecast',
+          activity,
+          intensity,
+          durationMinutes,
+          sensitivity,
+          windSpeedKmh: matchingFuture.windSpeedKmh,
+          trendDirection: 'steady',
+        })
+      : null;
+
+    slots.push({
+      hour: hr,
+      label: `${hr % 12 === 0 ? 12 : hr % 12}${hr >= 12 ? 'p' : 'a'}`,
+      usAqi:
+        matchingFuture?.usAqi !== undefined && matchingFuture.usAqi !== null
+          ? Math.round(matchingFuture.usAqi)
+          : null,
+      pm25: matchingFuture?.pm2_5 ?? null,
+      riskScore: slotDecision?.effectiveScore ?? null,
+      outcome: slotDecision?.outcome ?? null,
+      isPast,
+    });
+  }
+
+  return slots;
+}
+
+/**
+ * Summarizes the four natural time blocks (morning, midday, evening, late night) using each
+ * block's worst upcoming hourly multi-pollutant risk score to prevent spike masking.
+ */
+export function buildDailyWindowCards(strip: readonly PlannerHourlySlot[]): PlannerWindowCard[] {
+  const slotByHour = new Map<number, PlannerHourlySlot>();
+  for (const slot of strip) {
+    slotByHour.set(slot.hour, slot);
+  }
+
+  return PLANNER_WINDOW_BLOCKS.map((block) => {
+    const blockSlots = block.hours
+      .map((hr) => slotByHour.get(hr))
+      .filter((slot): slot is PlannerHourlySlot => slot !== undefined);
+
+    const blockPassed = blockSlots.length > 0 && blockSlots.every((slot) => slot.isPast);
+
+    const validAqis = blockSlots
+      .filter((slot) => !slot.isPast)
+      .map((slot) => slot.usAqi)
+      .filter((val): val is number => val !== null);
+
+    const validRisks = blockSlots
+      .filter((slot) => !slot.isPast)
+      .map((slot) => slot.riskScore)
+      .filter((val): val is number => val !== null);
+
+    const avg =
+      validAqis.length > 0
+        ? Math.round(validAqis.reduce((acc, val) => acc + val, 0) / validAqis.length)
+        : null;
+
+    const peakRisk = validRisks.length > 0 ? Math.max(...validRisks) : null;
+    const appearance = resolvePlannerWindowAppearance(peakRisk, blockPassed);
+
+    return {
+      ...block,
+      avg,
+      barHex: appearance.barHex,
+      statusLabel: appearance.statusLabel,
+      title: appearance.title,
+    };
+  });
+}
+
+/**
+ * Selects the upcoming non-POSTPONE hour with the lowest multi-pollutant risk score, breaking ties
+ * by lowest modeled US AQI.
+ */
+export function findCleanestPlannerSlotHour(strip: readonly PlannerHourlySlot[]): number | null {
+  const valid = strip.filter(
+    (slot): slot is PlannerHourlySlot & { riskScore: number } =>
+      !slot.isPast && slot.riskScore !== null && slot.outcome !== 'POSTPONE'
+  );
+  if (valid.length === 0) return null;
+
+  return valid.reduce((best, cur) => {
+    if (cur.riskScore !== best.riskScore) {
+      return cur.riskScore < best.riskScore ? cur : best;
+    }
+    return (cur.usAqi ?? Infinity) < (best.usAqi ?? Infinity) ? cur : best;
+  }).hour;
 }

@@ -331,3 +331,86 @@ test('normalizeOpenMeteoData preserves standard-specific dominant pollutants fro
   assert.equal(normalized.pollutants.co.averagingPeriod, 'Modeled 1-hour');
   assert.equal(normalized.pollutants.nh3.averagingPeriod, 'Station-only');
 });
+
+test('normalizeOpenMeteoData converts hourly CO consistently, joins hourly weather, and computes improving/worsening trends', () => {
+  const nowMs = Date.UTC(2026, 10, 26, 6, 0, 0); // 11:30 IST
+  const times: string[] = [];
+  const co: number[] = [];
+  const usAqi: number[] = [];
+  const temp: number[] = [];
+  const wind: number[] = [];
+  const usPm25Sub: Array<number | null> = [];
+
+  for (let offset = 0; offset < 8; offset++) {
+    const localMs = nowMs + 19800 * 1000 + offset * 3600 * 1000;
+    const d = new Date(localMs);
+    const iso = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(
+      d.getUTCDate()
+    ).padStart(2, '0')}T${String(d.getUTCHours()).padStart(2, '0')}:00`;
+    times.push(iso);
+    co.push(1250); // 1.25 mg/m³
+    usAqi.push(160 - offset * 8); // drops by 40 points by hour index 5
+    temp.push(21 + offset);
+    wind.push(8 + offset);
+    usPm25Sub.push(offset === 0 ? 160 : null);
+  }
+
+  const rawAq = {
+    utc_offset_seconds: 19800,
+    timezone: 'Asia/Kolkata',
+    current: {
+      time: times[0],
+      pm2_5: 62,
+      carbon_monoxide: 1250,
+      us_aqi: 160,
+      // Omit current.us_aqi_pm2_5 so extractOpenMeteoSubIndices uses matching hourly slot fallback
+    },
+    hourly: {
+      time: times,
+      carbon_monoxide: co,
+      us_aqi: usAqi,
+      us_aqi_pm2_5: usPm25Sub,
+    },
+  };
+
+  const rawWx = {
+    current: {
+      temperature_2m: 21,
+      relative_humidity_2m: 50,
+      wind_speed_10m: 8,
+      wind_direction_10m: 180,
+    },
+    hourly: {
+      time: times,
+      temperature_2m: temp,
+      relative_humidity_2m: times.map(() => 50),
+      wind_speed_10m: wind,
+    },
+  };
+
+  const improving = normalizeOpenMeteoData(rawAq, rawWx, DEFAULT_LOCATION, nowMs);
+  assert.equal(improving.pollutants.co.value, 1.25);
+  assert.equal(improving.hourly[0].co, 1.25);
+  assert.equal(improving.hourly[0].temperatureC, 21);
+  assert.equal(improving.hourly[3].windSpeedKmh, 11);
+  assert.equal(improving.weather.windCompass, 'S');
+  assert.equal(improving.availableIndices.US_AQI.dominantPollutant, 'pm2_5');
+  assert.equal(improving.trend.direction, 'improving');
+  assert.match(improving.trend.summaryText, /dropping by 40 points/);
+
+  // Worsening check with missing weather payload
+  const worsening = normalizeOpenMeteoData(
+    {
+      ...rawAq,
+      current: { ...rawAq.current, us_aqi: 80 },
+      hourly: { ...rawAq.hourly, us_aqi: times.map((_, idx) => 80 + idx * 5) },
+    },
+    null,
+    DEFAULT_LOCATION,
+    nowMs
+  );
+  assert.equal(worsening.weather.temperatureC, null);
+  assert.equal(worsening.weather.windCompass, null);
+  assert.equal(worsening.trend.direction, 'worsening');
+  assert.match(worsening.trend.summaryText, /rising by 25 points/);
+});

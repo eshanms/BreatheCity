@@ -9,10 +9,10 @@ import {
   evaluateActivityDecision,
 } from '../../services/decision/decisionEngine';
 import {
+  buildDailyWindowCards,
+  buildPlannerHourlyStrip,
   evaluatePlannedActivity,
-  getDateKeyFromIso,
-  getHourFromIso,
-  getRemainingFutureHoursForDate,
+  findCleanestPlannerSlotHour,
   resolvePlannerDateKeys,
 } from '../../services/planner/plannerService';
 
@@ -174,69 +174,20 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     Boolean(dateKeys[2]) ||
     evaluations.some((ev) => ev.activity.dayOffset === 2 || ev.betterWindow?.dayOffset === 2);
 
-  const dayHourlyStrip = useMemo(() => {
-    const targetDateKey = dateKeys[dayOffset];
-    const remainingFutureToday =
-      dayOffset === 0 ? getRemainingFutureHoursForDate(data.hourly, targetDateKey) : [];
-
-    const slots = Array.from({ length: 18 }, (_, i) => i + 5);
-    return slots.map((hr) => {
-      const matchingFuture = targetDateKey
-        ? data.hourly.find(
-            (pt) => pt.isFuture && getDateKeyFromIso(pt.time) === targetDateKey && getHourFromIso(pt.time) === hr
-          )
-        : undefined;
-      const matchingAny = targetDateKey
-        ? data.hourly.find(
-            (pt) => getDateKeyFromIso(pt.time) === targetDateKey && getHourFromIso(pt.time) === hr
-          )
-        : undefined;
-      const isPast =
-        dayOffset === 0 &&
-        data.hourly.length > 0 &&
-        !matchingFuture &&
-        (Boolean(matchingAny && !matchingAny.isFuture) ||
-          remainingFutureToday.length === 0 ||
-          hr < remainingFutureToday[0]);
-
-      const slotDecision =
-        matchingFuture
-          ? evaluateActivityDecision({
-              aqiValue: matchingFuture.usAqi,
-              aqiStandard: 'US_AQI',
-              pm25: matchingFuture.pm2_5,
-              pm10: matchingFuture.pm10,
-              no2: matchingFuture.no2,
-              o3: matchingFuture.o3,
-              so2: matchingFuture.so2,
-              co: matchingFuture.co,
-              dominantPollutant: null,
-              freshness: data.provenance.freshness,
-              dataType: 'forecast',
-              evaluationContext: 'hourly_forecast',
-              activity: activityType,
-              intensity,
-              durationMinutes,
-              sensitivity,
-              windSpeedKmh: matchingFuture.windSpeedKmh,
-              trendDirection: 'steady',
-            })
-          : null;
-
-      return {
-        hour: hr,
-        label: `${hr % 12 === 0 ? 12 : hr % 12}${hr >= 12 ? 'p' : 'a'}`,
-        usAqi:
-          matchingFuture?.usAqi !== undefined && matchingFuture.usAqi !== null
-            ? Math.round(matchingFuture.usAqi)
-            : null,
-        pm25: matchingFuture?.pm2_5 ?? null,
-        riskScore: slotDecision?.effectiveScore ?? null,
-        outcome: slotDecision?.outcome ?? null,
-        isPast,
-      };
-    });
-  }, [data.hourly, data.provenance.freshness, dateKeys, dayOffset, activityType, intensity, durationMinutes, sensitivity]);
+  const dayHourlyStrip = useMemo(
+    () =>
+      buildPlannerHourlyStrip({
+        hourly: data.hourly,
+        freshness: data.provenance.freshness,
+        targetDateKey: dateKeys[dayOffset],
+        dayOffset,
+        activity: activityType,
+        intensity,
+        durationMinutes,
+        sensitivity,
+      }),
+    [data.hourly, data.provenance.freshness, dateKeys, dayOffset, activityType, intensity, durationMinutes, sensitivity]
+  );
 
   const noRemainingTodayWindows =
     dayOffset === 0 && data.hourly.length > 0 && dayHourlyStrip.every((s) => s.isPast);
@@ -254,81 +205,15 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
     }
   }, [dayOffset, dayHourlyStrip, startHour]);
 
-  // Dynamically summarize 4 natural time blocks using worst hourly multi-pollutant risk (preventing spike masking)
-  const dailyWindowCards = useMemo(() => {
-    const blocks = [
-      { id: 'morning', timeRange: '06:00–09:00', hours: [6, 7, 8, 9], desc: 'Walking, mobility, low-intensity errands.' },
-      { id: 'midday', timeRange: '12:00–17:00', hours: [12, 13, 14, 15, 16, 17], desc: 'Short outdoor tasks; watch ozone and traffic.' },
-      { id: 'evening', timeRange: '18:00–21:00', hours: [18, 19, 20, 21], desc: 'Longer walk or training if dispersion improves.' },
-      { id: 'night', timeRange: 'Late night', hours: [22], desc: 'Lower boundary mixing near traffic corridors.' },
-    ];
-    return blocks.map((b) => {
-      const blockSlots = dayHourlyStrip.filter((s) => b.hours.includes(s.hour));
-      const matchingAqi = blockSlots.filter((s) => !s.isPast && s.usAqi !== null);
-      const matchingRisk = blockSlots.filter((s) => !s.isPast && s.riskScore !== null);
-      const blockPassed = blockSlots.length > 0 && blockSlots.every((s) => s.isPast);
-      const avg =
-        matchingAqi.length > 0
-          ? Math.round(matchingAqi.reduce((acc, s) => acc + s.usAqi!, 0) / matchingAqi.length)
-          : null;
-      const peakRisk =
-        matchingRisk.length > 0
-          ? Math.max(...matchingRisk.map((s) => s.riskScore!))
-          : null;
-      const barHex =
-        peakRisk === null
-          ? '#94A3B8'
-          : peakRisk <= 75
-            ? '#059669'
-            : peakRisk <= 135
-              ? '#D97706'
-              : peakRisk <= 215
-                ? '#EA580C'
-                : '#E11D48';
-      const statusLabel =
-        peakRisk === null
-          ? blockPassed
-            ? 'Passed'
-            : 'No feed'
-          : peakRisk <= 75
-            ? 'Good fit'
-            : peakRisk <= 135
-              ? 'Use caution'
-              : peakRisk <= 215
-                ? 'Limit effort'
-                : 'Avoid outdoor';
-      const title =
-        peakRisk === null
-          ? blockPassed
-            ? 'Window passed'
-            : 'Forecast unavailable'
-          : peakRisk <= 75
-            ? 'Clean outdoor window'
-            : peakRisk <= 135
-              ? 'Keep it light'
-              : peakRisk <= 215
-                ? 'Reduce exposure'
-                : 'Move indoors';
-      return {
-        ...b,
-        avg,
-        barHex,
-        statusLabel,
-        title,
-      };
-    });
-  }, [dayHourlyStrip]);
+  const dailyWindowCards = useMemo(
+    () => buildDailyWindowCards(dayHourlyStrip),
+    [dayHourlyStrip]
+  );
 
-  const cleanestSlotHour = useMemo(() => {
-    const valid = dayHourlyStrip.filter((s) => !s.isPast && s.riskScore !== null && s.outcome !== 'POSTPONE');
-    if (valid.length === 0) return null;
-    return valid.reduce((best, cur) => {
-      if (cur.riskScore! !== best.riskScore!) {
-        return cur.riskScore! < best.riskScore! ? cur : best;
-      }
-      return (cur.usAqi ?? Infinity) < (best.usAqi ?? Infinity) ? cur : best;
-    }).hour;
-  }, [dayHourlyStrip]);
+  const cleanestSlotHour = useMemo(
+    () => findCleanestPlannerSlotHour(dayHourlyStrip),
+    [dayHourlyStrip]
+  );
 
   const selectedSlot = dayHourlyStrip.find((s) => s.hour === startHour);
 
@@ -738,6 +623,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
       ) : (
         <div className="space-y-4">
           {evaluations.map((ev) => {
+            const { betterWindow } = ev;
             const outcomeColor =
               ev.decision.outcome === 'GO'
                 ? 'text-emerald-700 dark:text-emerald-300'
@@ -800,17 +686,17 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   {ev.decision.recommendation}
                 </p>
 
-                {ev.betterWindow && (
+                {betterWindow && (
                   <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-[#C9DFFF] bg-[#EAF3FF]/65 p-3.5 dark:border-[#24326B] dark:bg-[#192359]/60 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-start gap-2 text-xs text-[#11163F] dark:text-[#EAF3FF]">
                       <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2563EB] dark:text-[#93C5FD]" />
                       <span>
                         <strong className="font-semibold">Cleaner forecast window:</strong>{' '}
-                        {ev.betterWindow.timeLabel} — projected US AQI{' '}
+                        {betterWindow.timeLabel} — projected US AQI{' '}
                         <span className="font-mono font-semibold">
-                          {ev.betterWindow.projectedAqi}
+                          {betterWindow.projectedAqi}
                         </span>{' '}
-                        ({ev.betterWindow.outcome})
+                        ({betterWindow.outcome})
                       </span>
                     </div>
                     <button
@@ -818,8 +704,8 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       onClick={() =>
                         handleShiftWindow(
                           ev.activity.id,
-                          ev.betterWindow!.dayOffset,
-                          ev.betterWindow!.startHour
+                          betterWindow.dayOffset,
+                          betterWindow.startHour
                         )
                       }
                       className="bc-btn-primary group inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-full bg-[#11163F] px-4 py-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0 dark:bg-[#EAF3FF] dark:text-[#11163F]"
